@@ -1,5 +1,4 @@
 use crate::content_security_policy::ContentSecurityPolicy;
-use indexmap::IndexSet;
 
 #[cfg(feature = "devtools")]
 use std::collections::HashSet;
@@ -2105,31 +2104,6 @@ impl PageScriptHost {
                 next,
                 previous_focus_within,
             );
-    }
-
-    pub(crate) fn note_focus_within_path_change(&mut self, previous: &[DomHandle]) {
-        let Some(&focused) = previous.first() else {
-            return;
-        };
-        if self.dom_host().active_element_handle() != Some(focused) {
-            return;
-        }
-        let current = self.dom_host().active_focus_within_path();
-        if previous == current.as_slice() {
-            return;
-        }
-        let previous = previous.iter().copied().collect::<IndexSet<_>>();
-        let current = current.into_iter().collect::<IndexSet<_>>();
-        for &handle in previous.symmetric_difference(&current) {
-            if let Some(mut old_state) = self.retained_current_element_state(handle) {
-                old_state.set(StyloElementState::FOCUS_WITHIN, previous.contains(&handle));
-                self.note_element_state_style_activity_with_old_state(
-                    handle,
-                    StyloElementState::FOCUS_WITHIN,
-                    Some(old_state),
-                );
-            }
-        }
     }
 
     pub(crate) fn note_target_style_activity(

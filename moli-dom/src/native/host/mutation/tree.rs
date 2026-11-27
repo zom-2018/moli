@@ -114,11 +114,6 @@ impl DomHost {
             .unwrap_or_default();
         let previous_sibling = self.node(child).and_then(Node::prev_sibling);
         let next_sibling = self.node(child).and_then(Node::next_sibling);
-        let previous_focus_within = if self.has_shadow_roots() {
-            self.active_focus_within_path()
-        } else {
-            Vec::new()
-        };
         let candidate_changes = if is_atomic_move {
             self.dom
                 .remove_child_preserving_state_with_stylesheet_candidate_changes(parent, child)
@@ -131,7 +126,6 @@ impl DomHost {
             self.prune_disconnected_hovered_elements();
             self.reset_parser_form_owners_after_subtree_removal(child, &parser_form_owner_resets);
             let mut effects = DomMutationEffects::changed();
-            effects.record_previous_focus_within(previous_focus_within);
             effects.extend_stylesheet_candidate_changes(candidate_changes);
             self.clear_popover_open_states(&removal_context.open_popovers, &mut effects);
             if !is_atomic_move {
@@ -285,11 +279,6 @@ impl DomHost {
         reference_child: Option<DomHandle>,
         is_atomic_move: bool,
     ) -> DomMutationEffects {
-        let previous_focus_within = if self.has_shadow_roots() {
-            self.active_focus_within_path()
-        } else {
-            Vec::new()
-        };
         let reference_child = if reference_child == Some(child) {
             self.node(child).and_then(Node::next_sibling)
         } else {
@@ -477,7 +466,6 @@ impl DomHost {
             }
             let mut effects =
                 self.tree_insertion_effects(parent, child, &inserted_fragment_children);
-            effects.record_previous_focus_within(previous_focus_within);
             effects.extend_stylesheet_candidate_changes(candidate_changes);
             effects.extend_stylesheet_owner_changes(shadow_stylesheet_owner_changes);
             if single_child_was_connected_before_insert && !self.is_connected(child) {

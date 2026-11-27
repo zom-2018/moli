@@ -1144,25 +1144,6 @@ impl Element {
         self.control_state().popover_open()
     }
 
-    pub fn canonical_popover_state(value: &str) -> &'static str {
-        if value.is_empty() || value.eq_ignore_ascii_case("auto") {
-            "auto"
-        } else if value.eq_ignore_ascii_case("hint") {
-            "hint"
-        } else {
-            "manual"
-        }
-    }
-
-    fn open_popover_attribute_state(&self) -> Option<&'static str> {
-        if self.popover_open() {
-            self.attribute_ns("", "popover")
-                .map(Self::canonical_popover_state)
-        } else {
-            None
-        }
-    }
-
     pub fn web_mcp_form_active(&self) -> bool {
         self.control_state().web_mcp_form_active()
     }
@@ -1296,13 +1277,7 @@ impl Element {
         &mut self,
         attribute_name: &str,
         attribute_value: Option<&str>,
-        previous_open_popover_state: Option<&'static str>,
     ) {
-        if attribute_name == "popover"
-            && previous_open_popover_state != self.open_popover_attribute_state()
-        {
-            self.set_popover_open(false);
-        }
         let input_type = if self.namespace() == "http://www.w3.org/1999/xhtml"
             && self.local_name() == "input"
             && attribute_name == "type"
@@ -1345,7 +1320,6 @@ impl Element {
         value: String,
     ) -> bool {
         self.synchronize_element_reference_attribute(&namespace, &local_name);
-        let previous_open_popover_state = self.open_popover_attribute_state();
         let next_value = value.clone();
         if let Some(index) = self
             .attributes
@@ -1364,7 +1338,6 @@ impl Element {
             self.sync_control_state_from_attribute(
                 attribute_local_name.as_ref(),
                 Some(&next_value),
-                previous_open_popover_state,
             );
             return true;
         }
@@ -1372,11 +1345,7 @@ impl Element {
         let attribute = Attribute::new(local_name, namespace, prefix, value);
         let attribute_local_name = attribute.local_name.clone();
         self.attributes.push(attribute);
-        self.sync_control_state_from_attribute(
-            attribute_local_name.as_ref(),
-            Some(&next_value),
-            previous_open_popover_state,
-        );
+        self.sync_control_state_from_attribute(attribute_local_name.as_ref(), Some(&next_value));
         true
     }
 
@@ -1388,7 +1357,6 @@ impl Element {
         value: String,
     ) -> bool {
         self.synchronize_element_reference_attribute(&namespace, &local_name);
-        let previous_open_popover_state = self.open_popover_attribute_state();
         let next_value = value.clone();
         if let Some(index) = self.attributes.iter().position(|attribute| {
             attribute.local_name() == local_name && attribute.namespace() == namespace
@@ -1397,22 +1365,14 @@ impl Element {
                 return false;
             }
             self.attributes[index].set_value(value);
-            self.sync_control_state_from_attribute(
-                &local_name,
-                Some(&next_value),
-                previous_open_popover_state,
-            );
+            self.sync_control_state_from_attribute(&local_name, Some(&next_value));
             return true;
         }
 
         let attribute = Attribute::new(local_name, namespace, prefix, value);
         let attribute_local_name = attribute.local_name.clone();
         self.attributes.push(attribute);
-        self.sync_control_state_from_attribute(
-            attribute_local_name.as_ref(),
-            Some(&next_value),
-            previous_open_popover_state,
-        );
+        self.sync_control_state_from_attribute(attribute_local_name.as_ref(), Some(&next_value));
         true
     }
 
@@ -1437,14 +1397,9 @@ impl Element {
         else {
             return false;
         };
-        let previous_open_popover_state = self.open_popover_attribute_state();
         let attribute = self.attributes.remove(index);
         self.invalidate_dialog_modal_opening_for_removed_attribute(&attribute);
-        self.sync_control_state_from_attribute(
-            attribute.local_name.as_ref(),
-            None,
-            previous_open_popover_state,
-        );
+        self.sync_control_state_from_attribute(attribute.local_name.as_ref(), None);
         true
     }
 
@@ -1455,14 +1410,9 @@ impl Element {
         }) else {
             return false;
         };
-        let previous_open_popover_state = self.open_popover_attribute_state();
         let attribute = self.attributes.remove(index);
         self.invalidate_dialog_modal_opening_for_removed_attribute(&attribute);
-        self.sync_control_state_from_attribute(
-            attribute.local_name.as_ref(),
-            None,
-            previous_open_popover_state,
-        );
+        self.sync_control_state_from_attribute(attribute.local_name.as_ref(), None);
         true
     }
 

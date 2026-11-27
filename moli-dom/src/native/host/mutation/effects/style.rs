@@ -7,7 +7,6 @@ pub struct DomStyleInvalidationInputs {
     pub(super) attribute_mutations: Vec<DomAttributeMutation>,
     pub(super) child_list_mutations: Vec<DomChildListMutation>,
     pub(super) character_data_mutations: Vec<DomHandle>,
-    previous_focus_within: Vec<DomHandle>,
 }
 
 impl DomStyleInvalidationInputs {
@@ -21,10 +20,6 @@ impl DomStyleInvalidationInputs {
 
     pub fn character_data_mutations(&self) -> &[DomHandle] {
         &self.character_data_mutations
-    }
-
-    pub fn previous_focus_within(&self) -> &[DomHandle] {
-        &self.previous_focus_within
     }
 
     fn mark_character_data_mutation(&mut self, target: DomHandle) {
@@ -46,9 +41,6 @@ impl DomStyleInvalidationInputs {
     }
 
     pub(super) fn merge(&mut self, other: Self) {
-        if self.previous_focus_within.is_empty() {
-            self.previous_focus_within = other.previous_focus_within;
-        }
         for mutation in other.attribute_mutations {
             self.push_attribute_mutation(mutation);
         }
@@ -58,15 +50,6 @@ impl DomStyleInvalidationInputs {
         for mutation in other.child_list_mutations {
             self.push_child_list_mutation(mutation);
         }
-    }
-}
-
-impl DomMutationEffects {
-    pub(in crate::native::host::mutation) fn record_previous_focus_within(
-        &mut self,
-        path: Vec<DomHandle>,
-    ) {
-        self.style.previous_focus_within = path;
     }
 }
 

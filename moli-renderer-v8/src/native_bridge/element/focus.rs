@@ -1,4 +1,5 @@
 use crate::dom::native::{ContentEditableState, DomHost, Element, FocusSupport, Node};
+use dom::ElementState as StyloElementState;
 
 use super::super::{
     PageScriptHost, PendingWindowMessageEndpoint, document, node::node_runtime_and_handle_from_args,
@@ -593,14 +594,34 @@ fn update_focus_from_previous_with_previous_focus_within(
 
 pub(super) fn update_top_layer_membership(
     runtime: &mut PageScriptHost,
+    handle: DomHandle,
     update: impl FnOnce(&mut DomHost) -> bool,
 ) -> bool {
-    let previous = runtime.dom_host().active_focus_within_path();
-    let changed = update(runtime.dom_host_mut());
-    if changed {
-        runtime.note_focus_within_path_change(&previous);
+    let was_in_top_layer = runtime.dom_host().is_in_top_layer(handle);
+    if !update(runtime.dom_host_mut()) {
+        return false;
     }
-    changed
+    let in_top_layer = runtime.dom_host().is_in_top_layer(handle);
+    if was_in_top_layer != in_top_layer {
+        let ancestors = runtime
+            .dom_host()
+            .focus_within_ancestors_above(handle)
+            .collect::<Vec<_>>();
+        for ancestor in ancestors {
+            let old_state = runtime
+                .retained_current_element_state(ancestor)
+                .map(|mut state| {
+                    state.set(StyloElementState::FOCUS_WITHIN, in_top_layer);
+                    state
+                });
+            runtime.note_element_state_style_activity_with_old_state(
+                ancestor,
+                StyloElementState::FOCUS_WITHIN,
+                old_state,
+            );
+        }
+    }
+    true
 }
 
 fn window_focus_transition_for_handles(

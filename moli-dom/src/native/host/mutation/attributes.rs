@@ -366,8 +366,6 @@ impl DomHost {
                 )
             })
             .unwrap_or_default();
-        let previous_focus_within =
-            self.focus_within_before_attribute_change(handle, namespace.as_deref(), &local_name);
         let changed = self.dom.set_attribute(handle, name, value);
         if changed {
             self.invalidate_shadow_slot_name_index_for_attribute(handle, None, name);
@@ -383,7 +381,6 @@ impl DomHost {
                 self.update_target_after_indicated_part_mutation(handle);
             }
             let mut effects = self.node_update_effects(handle);
-            effects.record_previous_focus_within(previous_focus_within);
             self.mark_stylesheet_owner_attribute_change(
                 &mut effects,
                 handle,
@@ -456,24 +453,6 @@ impl DomHost {
         DomAttributeMutationOutcome::new(DomMutationEffects::default(), prior_value)
     }
 
-    fn focus_within_before_attribute_change(
-        &self,
-        handle: DomHandle,
-        namespace: Option<&str>,
-        name: &str,
-    ) -> Vec<DomHandle> {
-        if namespace.is_none_or(str::is_empty)
-            && ((self.has_shadow_roots()
-                && (name == "slot"
-                    || (name == "name" && self.is_html_element_named(handle, "slot"))))
-                || (name == "popover" && self.is_open_popover(handle)))
-        {
-            self.active_focus_within_path()
-        } else {
-            Vec::new()
-        }
-    }
-
     fn sync_select_state_after_option_selected_attribute(&mut self, handle: DomHandle, name: &str) {
         if !name.eq_ignore_ascii_case("selected") || !self.is_html_element_named(handle, "option") {
             return;
@@ -529,8 +508,6 @@ impl DomHost {
         let prior_value = self
             .get_attribute_ns(handle, namespace, local_name)
             .map(Arc::from);
-        let previous_focus_within =
-            self.focus_within_before_attribute_change(handle, namespace, local_name);
         let changed = self
             .dom
             .set_attribute_ns(handle, namespace, prefix, local_name, value);
@@ -545,7 +522,6 @@ impl DomHost {
                 self.update_target_after_indicated_part_mutation(handle);
             }
             let mut effects = self.node_update_effects(handle);
-            effects.record_previous_focus_within(previous_focus_within);
             self.mark_stylesheet_owner_attribute_change(
                 &mut effects,
                 handle,
@@ -672,8 +648,6 @@ impl DomHost {
                 )
             })
             .unwrap_or_default();
-        let previous_focus_within =
-            self.focus_within_before_attribute_change(handle, namespace, &local_name);
         let removed = self.dom.remove_attribute(handle, name);
         if removed {
             self.invalidate_shadow_slot_name_index_for_attribute(handle, None, name);
@@ -685,7 +659,6 @@ impl DomHost {
                 self.update_target_after_indicated_part_mutation(handle);
             }
             let mut effects = self.node_update_effects(handle);
-            effects.record_previous_focus_within(previous_focus_within);
             self.mark_stylesheet_owner_attribute_change(
                 &mut effects,
                 handle,
@@ -747,8 +720,6 @@ impl DomHost {
         if prior_value.is_some() && namespace.is_none() && local_name.eq_ignore_ascii_case("form") {
             self.reset_parser_form_owner_for_form_attribute_mutation(handle);
         }
-        let previous_focus_within =
-            self.focus_within_before_attribute_change(handle, namespace, local_name);
         let removed = self.dom.remove_attribute_ns(handle, namespace, local_name);
         if removed {
             self.invalidate_shadow_slot_name_index_for_attribute(handle, namespace, local_name);
@@ -760,7 +731,6 @@ impl DomHost {
                 self.update_target_after_indicated_part_mutation(handle);
             }
             let mut effects = self.node_update_effects(handle);
-            effects.record_previous_focus_within(previous_focus_within);
             self.mark_stylesheet_owner_attribute_change(
                 &mut effects,
                 handle,

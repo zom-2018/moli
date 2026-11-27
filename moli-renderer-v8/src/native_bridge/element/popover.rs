@@ -1,5 +1,5 @@
 use crate::document_runtime::DomHandle;
-use crate::dom::native::{Element, Node};
+use crate::dom::native::Node;
 use crate::native_bridge::callback_value_dom_handle;
 use crate::page_task_queue::{
     RendererPageElementToggleEventKind, RendererPageElementToggleEventState,
@@ -19,14 +19,28 @@ use super::{
     remove_reflected_attribute, set_reflected_attribute,
 };
 
+fn canonical_popover_state(raw: &str) -> &'static str {
+    if raw.is_empty() || raw.eq_ignore_ascii_case("auto") {
+        "auto"
+    } else if raw.eq_ignore_ascii_case("hint") {
+        "hint"
+    } else {
+        "manual"
+    }
+}
+
 fn is_manual_popover(runtime: &PageScriptHost, handle: DomHandle) -> bool {
     element_attribute(runtime, handle, "popover")
         .as_deref()
-        .is_some_and(|value| Element::canonical_popover_state(value) == "manual")
+        .is_some_and(|value| canonical_popover_state(value) == "manual")
 }
 
 fn popover_is_open(runtime: &PageScriptHost, handle: DomHandle) -> bool {
-    runtime.dom_host().is_open_popover(handle)
+    runtime
+        .dom_host()
+        .node(handle)
+        .and_then(Node::as_element)
+        .is_some_and(|element| element.popover_open() && runtime.dom_host().is_connected(handle))
 }
 
 fn ensure_popover_supported(
@@ -151,7 +165,7 @@ fn set_popover_open_state(
             .or_else(|| runtime.document_focus_fallback_handle());
         unsafe { &mut *runtime_ptr }.set_popover_focus_restore_target(handle, restore_target);
     }
-    let changed = update_top_layer_membership(unsafe { &mut *runtime_ptr }, |dom| {
+    let changed = update_top_layer_membership(unsafe { &mut *runtime_ptr }, handle, |dom| {
         dom.set_popover_open(handle, open)
     });
     if changed {
@@ -405,7 +419,7 @@ pub(in crate::native_bridge) fn node_popover_getter_function<'s>(
         rv.set_null();
         return;
     };
-    let Some(value) = v8_string(scope, Element::canonical_popover_state(&value)) else {
+    let Some(value) = v8_string(scope, canonical_popover_state(&value)) else {
         rv.set_null();
         return;
     };

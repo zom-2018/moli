@@ -130,15 +130,6 @@ pub(crate) fn notify_native_dom_mutation(
     if !style_effects.is_empty() {
         host.note_style_mutation_effects(&style_effects);
     }
-    host.note_focus_within_path_change(effects.style().previous_focus_within());
-    for attribute in effects.style().attribute_mutations() {
-        if attribute.namespace().is_none()
-            && attribute.local_name() == "popover"
-            && !dom_host.is_open_popover(attribute.target())
-        {
-            host.take_popover_focus_restore_target(attribute.target());
-        }
-    }
     let style_invalidation_us = started
         .map(|started| started.elapsed().as_micros())
         .unwrap_or_default();

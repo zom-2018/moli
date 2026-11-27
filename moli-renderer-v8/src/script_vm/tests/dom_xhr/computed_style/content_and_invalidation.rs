@@ -608,7 +608,7 @@ dialog:modal + span { color: rgb(4, 5, 6); }
 
     assert_eq!(
         result,
-        "hidden,rgb(1, 2, 3)|visible,rgb(4, 5, 6)|hidden,rgb(1, 2, 3)|hidden,rgb(4, 5, 6)|hidden,rgb(4, 5, 6)"
+        "hidden,rgb(1, 2, 3)|visible,rgb(4, 5, 6)|hidden,rgb(1, 2, 3)|hidden,rgb(4, 5, 6)|hidden,rgb(1, 2, 3)"
     );
 }
 

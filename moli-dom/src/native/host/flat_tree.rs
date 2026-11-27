@@ -11,33 +11,33 @@ impl DomHost {
         Some(self.shadow_root_host(parent).unwrap_or(parent))
     }
 
-    /// A focused node and its flat-tree ancestors through the first top-layer
-    /// element, inclusive.
+    /// A focused node and its ancestors through the first top-layer element,
+    /// crossing shadow roots to their hosts.
     pub fn focus_within_ancestors(&self, focused: DomHandle) -> impl Iterator<Item = DomHandle> {
         std::iter::successors(Some(focused), |&node| {
             if self.is_in_top_layer(node) {
                 return None;
             }
-            self.flat_tree_parent(node)
+            self.focus_within_parent(node)
         })
     }
 
-    pub fn active_focus_within_path(&self) -> Vec<DomHandle> {
-        self.active_element_handle()
+    fn focus_within_parent(&self, node: DomHandle) -> Option<DomHandle> {
+        let parent = self.parent_node(node)?;
+        Some(self.shadow_root_host(parent).unwrap_or(parent))
+    }
+
+    /// Ancestors whose selector state can change when `element` enters or
+    /// leaves the top layer while focus is inside it.
+    pub fn focus_within_ancestors_above(
+        &self,
+        element: DomHandle,
+    ) -> impl Iterator<Item = DomHandle> {
+        self.focus_within_parent(element)
+            .filter(|_| self.element_matches_focus_within(element))
             .into_iter()
-            .flat_map(|focused| self.focus_within_ancestors(focused))
+            .flat_map(|parent| self.focus_within_ancestors(parent))
             .filter(|&handle| self.element(handle).is_some())
-            .collect()
-    }
-
-    pub fn is_modal_dialog(&self, handle: DomHandle) -> bool {
-        // The open attribute controls rendering and close requests. Modal
-        // registration lasts until the dialog is closed or removed.
-        self.element(handle).is_some_and(Element::dialog_modal) && self.is_connected(handle)
-    }
-
-    pub fn is_open_popover(&self, handle: DomHandle) -> bool {
-        self.element(handle).is_some_and(Element::popover_open) && self.is_connected(handle)
     }
 
     pub fn is_in_top_layer(&self, handle: DomHandle) -> bool {
@@ -76,8 +76,13 @@ impl DomHost {
             .rev()
             .copied()
             .find(|handle| {
-                self.is_modal_dialog(*handle)
+                self.is_connected(*handle)
                     && self.owner_document_handle(*handle) == Some(document)
+                    && self.element(*handle).is_some_and(|element| {
+                        element.is_html_element("dialog")
+                            && element.dialog_modal()
+                            && element.has_attribute("open")
+                    })
             })
     }
 

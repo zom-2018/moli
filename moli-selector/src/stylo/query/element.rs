@@ -607,7 +607,9 @@ impl SelectorsElement for QueryElement<'_> {
             }
             NonTSPseudoClass::Heading(levels) => levels.matches_state(self.heading_state()),
             NonTSPseudoClass::Target => self.matches_target_pseudo(),
-            NonTSPseudoClass::PopoverOpen => self.host.is_open_popover(self.handle),
+            NonTSPseudoClass::PopoverOpen => {
+                self.element().popover_open() && self.host.is_connected(self.handle)
+            }
             NonTSPseudoClass::Focus | NonTSPseudoClass::FocusVisible => {
                 self.host.element_matches_focus(self.handle)
             }
