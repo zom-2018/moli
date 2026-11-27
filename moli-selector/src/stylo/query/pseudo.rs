@@ -89,7 +89,7 @@ impl<'a> QueryElement<'a> {
         if self.matches_modal_pseudo() {
             state |= ElementState::MODAL;
         }
-        if element.popover_open() && self.host.is_connected(self.handle) {
+        if self.host.is_open_popover(self.handle) {
             state |= ElementState::POPOVER_OPEN;
         }
         state |= self.heading_state();
@@ -112,9 +112,7 @@ impl<'a> QueryElement<'a> {
     }
 
     pub(super) fn matches_modal_pseudo(self) -> bool {
-        self.element().dialog_modal()
-            && self.element().has_attribute("open")
-            && self.host.is_connected(self.handle)
+        self.host.is_modal_dialog(self.handle)
     }
 
     pub(super) fn heading_state(self) -> ElementState {

@@ -15,14 +15,35 @@ impl DomHost {
     /// element, inclusive.
     pub fn focus_within_ancestors(&self, focused: DomHandle) -> impl Iterator<Item = DomHandle> {
         std::iter::successors(Some(focused), |&node| {
-            if self
-                .element(node)
-                .is_some_and(|element| element.dialog_modal() || element.popover_open())
-            {
+            if self.is_in_top_layer(node) {
                 return None;
             }
             self.flat_tree_parent(node)
         })
+    }
+
+    pub fn active_focus_within_path(&self) -> Vec<DomHandle> {
+        self.active_element_handle()
+            .into_iter()
+            .flat_map(|focused| self.focus_within_ancestors(focused))
+            .filter(|&handle| self.element(handle).is_some())
+            .collect()
+    }
+
+    pub fn is_modal_dialog(&self, handle: DomHandle) -> bool {
+        // The open attribute controls rendering and close requests. Modal
+        // registration lasts until the dialog is closed or removed.
+        self.element(handle).is_some_and(Element::dialog_modal) && self.is_connected(handle)
+    }
+
+    pub fn is_open_popover(&self, handle: DomHandle) -> bool {
+        self.element(handle).is_some_and(Element::popover_open) && self.is_connected(handle)
+    }
+
+    pub fn is_in_top_layer(&self, handle: DomHandle) -> bool {
+        self.element(handle)
+            .is_some_and(|element| element.dialog_modal() || element.popover_open())
+            && self.is_connected(handle)
     }
 
     /// Includes the ShadowRoot as a transparent link. Unassigned light nodes
@@ -55,13 +76,8 @@ impl DomHost {
             .rev()
             .copied()
             .find(|handle| {
-                self.is_connected(*handle)
+                self.is_modal_dialog(*handle)
                     && self.owner_document_handle(*handle) == Some(document)
-                    && self.element(*handle).is_some_and(|element| {
-                        element.is_html_element("dialog")
-                            && element.dialog_modal()
-                            && element.has_attribute("open")
-                    })
             })
     }
 

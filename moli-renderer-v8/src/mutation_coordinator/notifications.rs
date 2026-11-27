@@ -121,7 +121,7 @@ pub(crate) fn notify_native_dom_mutation(
 
     let profile = moli_trace::cpu_profile_enabled();
     let started = profile.then(Instant::now);
-    let style_effects = StyleMutationEffect::from_dom_mutation_effects(dom_host, effects);
+    let style_effects = StyleMutationEffect::from_dom_mutation_effects(effects);
     let style_effect_count = style_effects.len();
     let style_effects_us = started
         .map(|started| started.elapsed().as_micros())
@@ -129,6 +129,15 @@ pub(crate) fn notify_native_dom_mutation(
     let started = profile.then(Instant::now);
     if !style_effects.is_empty() {
         host.note_style_mutation_effects(&style_effects);
+    }
+    host.note_focus_within_path_change(effects.style().previous_focus_within());
+    for attribute in effects.style().attribute_mutations() {
+        if attribute.namespace().is_none()
+            && attribute.local_name() == "popover"
+            && !dom_host.is_open_popover(attribute.target())
+        {
+            host.take_popover_focus_restore_target(attribute.target());
+        }
     }
     let style_invalidation_us = started
         .map(|started| started.elapsed().as_micros())

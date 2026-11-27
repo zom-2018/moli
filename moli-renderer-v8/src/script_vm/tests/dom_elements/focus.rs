@@ -213,6 +213,108 @@ fn focusing_frame_owner_then_input_dispatches_child_window_focus_and_blur() {
 }
 
 #[test]
+fn focus_within_tracks_slot_reassignment_without_a_focus_change() {
+    for manual in [false, true] {
+        let mut vm = new_parsed_test_vm(
+            "https://focus-within-slot-reassignment.test/",
+            "<!doctype html><div id='host'></div>",
+        );
+        let result = vm
+            .eval(&format!(
+                r#"
+(() => {{
+  const host = document.getElementById('host');
+  const root = host.attachShadow({{ mode: 'open', slotAssignment: '{assignment}' }});
+  root.innerHTML = `
+    <style>
+      div {{ color: black }}
+      div:focus-within {{ color: red }}
+    </style>
+    <div id="a"><slot name="a"></slot></div>
+    <div id="b"><slot name="b"></slot></div>
+  `;
+  const a = root.getElementById('a');
+  const b = root.getElementById('b');
+  const input = host.appendChild(document.createElement('input'));
+  input.slot = 'a';
+  if ({manual}) a.firstChild.assign(input);
+  input.focus();
+  const aStyle = getComputedStyle(a);
+  const bStyle = getComputedStyle(b);
+  const read = () => [document.activeElement === input, host.matches(':focus-within'),
+    a.matches(':focus-within'), b.matches(':focus-within'), aStyle.color, bStyle.color];
+  const before = read();
+  if ({manual}) b.firstChild.assign(input);
+  else input.slot = 'b';
+  const after = read();
+  if ({manual}) a.firstChild.assign(input);
+  else input.setAttributeNS(null, 'slot', 'a');
+  return JSON.stringify([before, after, read()]);
+}})()
+"#,
+                assignment = if manual { "manual" } else { "named" },
+            ))
+            .expect("focus state should follow slot reassignment");
+        assert_eq!(
+            result,
+            r#"[[true,true,true,false,"rgb(255, 0, 0)","rgb(0, 0, 0)"],[true,true,false,true,"rgb(0, 0, 0)","rgb(255, 0, 0)"],[true,true,true,false,"rgb(255, 0, 0)","rgb(0, 0, 0)"]]"#,
+            "manual slot assignment: {manual}"
+        );
+    }
+}
+
+#[test]
+fn focus_within_tracks_modal_dialog_top_layer_membership() {
+    let mut vm = new_parsed_test_vm(
+        "https://focus-within-modal-dialog.test/",
+        r#"<!doctype html>
+        <style>
+          dialog { display: block }
+          #outer { color: black }
+          #outer:focus-within { color: red }
+        </style>
+        <div id="outer"><dialog id="dialog"><input id="input"></dialog></div>"#,
+    );
+    let result = vm
+        .eval(
+            r#"
+(() => {
+  const outer = document.getElementById('outer');
+  const dialog = document.getElementById('dialog');
+  const input = document.getElementById('input');
+  const style = getComputedStyle(outer);
+  const sample = () => [dialog.open, dialog.matches(':modal'), document.activeElement === input,
+    dialog.matches(':focus-within'), outer.matches(':focus-within'), style.color];
+  dialog.show();
+  input.focus();
+  const states = [sample()];
+  dialog.close();
+  dialog.showModal();
+  input.focus();
+  states.push(sample());
+  dialog.removeAttribute('open');
+  states.push(sample());
+  dialog.setAttribute('open', '');
+  dialog.close();
+  input.focus();
+  states.push(sample());
+  dialog.showModal();
+  dialog.remove();
+  outer.append(dialog);
+  input.focus();
+  states.push(sample());
+  return JSON.stringify(states);
+})()
+"#,
+        )
+        .expect("focus state should follow modal dialog membership");
+    assert_eq!(
+        result,
+        r#"[[true,false,true,true,true,"rgb(255, 0, 0)"],[true,true,true,true,false,"rgb(0, 0, 0)"],[false,true,true,true,false,"rgb(0, 0, 0)"],[false,false,true,true,true,"rgb(255, 0, 0)"],[true,false,true,true,true,"rgb(255, 0, 0)"]]"#
+    );
+}
+
+#[test]
 fn focus_within_tracks_popover_top_layer_membership() {
     let mut vm = new_parsed_test_vm(
         "https://focus-within-top-layer.test/",
@@ -234,22 +336,34 @@ fn focus_within_tracks_popover_top_layer_membership() {
   const style = getComputedStyle(outer);
   const sample = () => [
     document.activeElement === input,
-    menu.matches(':focus-within'),
+    menu.matches(':popover-open'),
     outer.matches(':focus-within'),
     style.color,
   ];
   input.focus();
-  const before = sample();
+  const states = [sample()];
   menu.showPopover();
-  const during = sample();
+  states.push(sample());
+  menu.setAttribute('popover', 'MANUAL');
+  states.push(sample());
   menu.hidePopover();
-  return JSON.stringify([before, during, sample()]);
+  states.push(sample());
+  menu.showPopover();
+  menu.setAttribute('popover', 'auto');
+  states.push(sample());
+  menu.showPopover();
+  input.focus();
+  menu.removeAttribute('popover');
+  states.push(sample());
+  menu.setAttribute('popover', 'manual');
+  states.push(sample());
+  return JSON.stringify(states);
 })()
 "#,
         )
         .expect("focus state should follow popover membership");
     assert_eq!(
         result,
-        r#"[[true,true,true,"rgb(255, 0, 0)"],[true,true,false,"rgb(0, 0, 0)"],[true,true,true,"rgb(255, 0, 0)"]]"#
+        r#"[[true,false,true,"rgb(255, 0, 0)"],[true,true,false,"rgb(0, 0, 0)"],[true,true,false,"rgb(0, 0, 0)"],[true,false,true,"rgb(255, 0, 0)"],[true,false,true,"rgb(255, 0, 0)"],[true,false,true,"rgb(255, 0, 0)"],[true,false,true,"rgb(255, 0, 0)"]]"#
     );
 }

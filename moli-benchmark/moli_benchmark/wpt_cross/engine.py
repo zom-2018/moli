@@ -110,6 +110,15 @@ class EngineDriver:
     # leave this as None and fall back to CDP.
     cli_fetch_command: Callable[[Path, str, float], list[str]] | None = None
 
+    def with_ephemeral_http_cache(self) -> "EngineDriver":
+        original_command = self.build_command
+
+        def command(binary: Path, port: int, profile: Path | None) -> list[str]:
+            assert profile is not None
+            return [*original_command(binary, port, profile), "--http-cache-dir", str(profile / "http-cache")]
+
+        return replace(self, build_command=command, needs_profile_dir=True)
+
     def with_fixture_tls(self, authority: Any) -> "EngineDriver":
         """Trust only this run's local fixture authority/public key.
 
@@ -286,7 +295,7 @@ def _moli_command(binary: Path, port: int, _tmp: Path | None) -> list[str]:
     return [
         str(binary),
         "serve",
-        "--layout",
+        "--realtime",
         "--resource",
         "--host",
         "127.0.0.1",
@@ -298,7 +307,7 @@ def _moli_command(binary: Path, port: int, _tmp: Path | None) -> list[str]:
 def _moli_fetch(binary: Path, url: str, timeout_seconds: float) -> list[str]:
     timeout_ms = max(1000, int(timeout_seconds * 1000))
     return [
-        str(binary), "fetch", "--layout", "--resource", url,
+        str(binary), "fetch", "--realtime", "--resource", url,
         "--wait-until", "done",
         "--wait-script",
         "globalThis.__bench_wpt__ && globalThis.__bench_wpt__.source !== 'incremental'",

@@ -263,9 +263,7 @@ fn dialog_set_open_state_for_handle(
     set_reflected_boolean_attribute(scope, runtime_ptr, handle, "open", open);
     let runtime = unsafe { &mut *runtime_ptr };
     let old_state = runtime.retained_current_element_state(handle);
-    if update_top_layer_membership(runtime, handle, |dom| {
-        dom.set_dialog_modal(handle, open && modal)
-    }) {
+    if update_top_layer_membership(runtime, |dom| dom.set_dialog_modal(handle, open && modal)) {
         runtime.note_element_state_style_activity_with_old_state(
             handle,
             StyloElementState::MODAL,
@@ -504,7 +502,8 @@ impl DialogCloseRequest {
         let opening = runtime
             .dom_host()
             .node(dialog)?
-            .as_element()?
+            .as_element()
+            .filter(|element| element.has_attribute("open"))?
             .dialog_modal_generation();
         Some(Self {
             document,

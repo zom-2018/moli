@@ -213,10 +213,11 @@ pub(in crate::native_bridge) fn slot_assign_callback<'s>(
         }
         handles.push(handle);
     }
-    let slot_assignment_changes = unsafe { &mut *runtime_ptr }
-        .dom_host_mut()
-        .assign_nodes_to_slot(slot_handle, handles);
     let runtime = unsafe { &mut *runtime_ptr };
+    let previous_focus_within = runtime.dom_host().active_focus_within_path();
+    let slot_assignment_changes = runtime
+        .dom_host()
+        .assign_nodes_to_slot(slot_handle, handles);
     let changed_slots = slot_assignment_changes
         .iter()
         .map(|change| change.slot())
@@ -231,6 +232,7 @@ pub(in crate::native_bridge) fn slot_assign_callback<'s>(
             })
             .collect::<Vec<_>>();
         runtime.note_style_mutation_effects(&style_effects);
+        runtime.note_focus_within_path_change(&previous_focus_within);
     }
     runtime.queue_slotchange_events(scope, &changed_slots);
     rv.set_undefined();
