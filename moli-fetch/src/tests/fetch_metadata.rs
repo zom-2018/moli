@@ -600,3 +600,28 @@ fn worker_destinations_use_their_native_request_mode() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn priority_header_is_not_sent_over_http1() -> Result<()> {
+    let config = FetchConfig::default();
+    let server = ScriptedHttpServer::spawn(vec![ScriptedResponse::ok("ok"); 2]);
+    let client = FetchClient::new(&config, new_shared_browser_cookie_store());
+    let target = Url::parse(&server.url())?;
+    for kind in [RequestKind::Navigation, RequestKind::Fetch] {
+        let request = kind.request(&target)?;
+        let headers = crate::outgoing_request_headers(&config, &request, None);
+        assert!(
+            headers.iter().any(|(name, _)| name == "priority"),
+            "{kind:?}: the request carries priority for HTTP/2"
+        );
+        assert_eq!(client.fetch_raw(request).await?.status, 200);
+    }
+    let requests = server.requests();
+    server.shutdown();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        // Chromium sends RFC 9218 priority only over HTTP/2 and HTTP/3.
+        assert_eq!(header(request, "priority"), None, "{request}");
+    }
+    Ok(())
+}

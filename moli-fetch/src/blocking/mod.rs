@@ -319,7 +319,42 @@ fn outgoing_request_header_bytes_for_url(
         ));
     }
 
+    append_browser_priority_header(&mut outgoing, request, request_url);
+
     outgoing
+}
+
+/// RFC 9218 priority, appended after the other fields as Chromium does.
+/// libcurl drops it when the request goes over HTTP/1.x (curl-rust feature
+/// `browser-priority-header`), because Chromium sends it only over HTTP/2+.
+fn append_browser_priority_header(
+    outgoing: &mut crate::RequestHeaders,
+    request: &Request,
+    request_url: &Url,
+) {
+    if !matches!(request_url.scheme(), "http" | "https") {
+        return;
+    }
+    // Chromium loads navigations at HIGHEST priority, incrementally. Like
+    // Sec-Fetch-*, the header is only for browser-originated requests.
+    let (priority, incremental) = if request.is_navigation_request() {
+        (crate::ResourceLoadPriority::VeryHigh, true)
+    } else if let Some(metadata) = request.browser_request_metadata() {
+        (
+            crate::runtime::request_fetch_load_priority(request),
+            metadata.loads_incrementally(),
+        )
+    } else {
+        return;
+    };
+    // Structured-field defaults (u=3, not incremental) are omitted.
+    let value = match (priority.urgency(), incremental) {
+        (3, false) => return,
+        (3, true) => "i".to_owned(),
+        (urgency, false) => format!("u={urgency}"),
+        (urgency, true) => format!("u={urgency}, i"),
+    };
+    append_encoded_header_if_missing(outgoing, "priority", value);
 }
 
 pub(crate) fn network_request_extra_info_from_headers(
@@ -2049,5 +2084,153 @@ mod tests {
                 "{request_url}"
             );
         }
+    }
+
+    fn browser_subresource(
+        metadata: BrowserRequestMetadata,
+        resource_type: crate::RequestResourceType,
+    ) -> Request {
+        Request::get("https://site.test/resource")
+            .unwrap()
+            .with_request_mode(RequestMode::NoCors)
+            .with_initiator_url(&url("https://site.test/page"))
+            .with_browser_request_metadata(metadata)
+            .with_resource_type(resource_type)
+    }
+
+    #[test]
+    fn priority_header_matches_chromium_urgency_and_incremental_flag() {
+        use crate::RequestResourceType as Type;
+        use BrowserRequestMetadata as Meta;
+
+        let config = FetchConfig::default();
+        let cases = [
+            (
+                "navigation",
+                Request::get("https://site.test/").unwrap(),
+                Some("u=0, i"),
+            ),
+            (
+                "subframe navigation",
+                Request::get("https://frame.test/")
+                    .unwrap()
+                    .with_initiator_url(&url("https://site.test/"))
+                    .with_subframe_navigation_cookie_context(),
+                Some("u=0, i"),
+            ),
+            (
+                "stylesheet",
+                browser_subresource(Meta::Style, Type::CssStyleSheet),
+                Some("u=0"),
+            ),
+            (
+                "font",
+                browser_subresource(Meta::Font, Type::Font),
+                Some("u=0"),
+            ),
+            (
+                "parser-blocking script",
+                browser_subresource(Meta::Script, Type::ParserBlockingScript),
+                Some("u=0"),
+            ),
+            (
+                "script",
+                browser_subresource(Meta::Script, Type::Script),
+                Some("u=1"),
+            ),
+            (
+                "late preload script",
+                browser_subresource(Meta::Script, Type::LatePreloadScript),
+                Some("u=2"),
+            ),
+            (
+                "async script",
+                browser_subresource(Meta::Script, Type::ClassicAsyncOrDeferScript),
+                None,
+            ),
+            (
+                "fetch",
+                browser_subresource(Meta::Fetch, Type::Script).with_request_mode(RequestMode::Cors),
+                Some("u=1, i"),
+            ),
+            (
+                "xhr",
+                browser_subresource(Meta::Xhr, Type::Raw),
+                Some("u=1, i"),
+            ),
+            (
+                "image",
+                browser_subresource(Meta::Image, Type::Image),
+                Some("i"),
+            ),
+            (
+                "high priority image",
+                browser_subresource(Meta::Image, Type::Image)
+                    .with_fetch_priority_hint(Some(crate::FetchPriorityHint::High)),
+                Some("u=1, i"),
+            ),
+            (
+                "video",
+                browser_subresource(Meta::Video, Type::Media),
+                Some("i"),
+            ),
+            (
+                "beacon",
+                browser_subresource(Meta::Beacon, Type::Beacon),
+                Some("u=4, i"),
+            ),
+        ];
+
+        for (name, request, expected) in cases {
+            let headers = outgoing_request_headers_for_url(&config, &request, &request.url, None);
+
+            assert_eq!(
+                header_value(&headers, "priority").as_deref(),
+                expected,
+                "{name}"
+            );
+            if expected.is_some() {
+                assert!(
+                    headers
+                        .last()
+                        .is_some_and(|(header_name, _)| header_name == "priority"),
+                    "{name}: Chromium appends priority after the other request headers: {headers:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn priority_header_is_only_sent_for_browser_requests() {
+        let config = FetchConfig::default();
+        let request = Request::new("GET", "https://site.test/data", None, Vec::new()).unwrap();
+
+        let headers = outgoing_request_headers_for_url(&config, &request, &request.url, None);
+
+        // Like Sec-Fetch-*, priority belongs to navigations and requests with
+        // browser metadata; plain embedder requests stay undecorated.
+        assert_eq!(header_value(&headers, "priority"), None, "{headers:?}");
+    }
+
+    #[test]
+    fn explicit_priority_header_is_preserved() {
+        let config = FetchConfig::default();
+        let request = Request::new(
+            "GET",
+            "https://site.test/",
+            None,
+            vec![("Priority".to_owned(), "u=5".to_owned())],
+        )
+        .unwrap()
+        .with_browser_request_metadata(BrowserRequestMetadata::Fetch);
+
+        let headers = outgoing_request_headers_for_url(&config, &request, &request.url, None);
+
+        let priorities: Vec<_> = headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("priority"))
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(priorities, ["u=5"]);
     }
 }

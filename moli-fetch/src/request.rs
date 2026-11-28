@@ -290,6 +290,24 @@ impl BrowserRequestMetadata {
             Self::Beacon | Self::EventSource | Self::Fetch | Self::Ping | Self::Xhr => "empty",
         }
     }
+
+    /// Chromium's `ShouldLoadIncremental`: scripts, styles, fonts and the
+    /// manifest are used only when complete; other responses are useful in
+    /// parts.
+    pub(crate) const fn loads_incrementally(self) -> bool {
+        matches!(
+            self,
+            Self::Audio
+                | Self::Beacon
+                | Self::EventSource
+                | Self::Fetch
+                | Self::Image
+                | Self::Ping
+                | Self::TextTrack
+                | Self::Video
+                | Self::Xhr
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -409,6 +427,11 @@ impl ResourceLoadPriority {
             Self::High => 3,
             Self::VeryHigh => 4,
         }
+    }
+
+    /// RFC 9218 urgency, as Chromium derives it: `HIGHEST - priority`.
+    pub(crate) fn urgency(self) -> u8 {
+        4 - self.scheduler_rank()
     }
 }
 
