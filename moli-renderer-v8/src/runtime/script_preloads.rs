@@ -1067,6 +1067,10 @@ pub(super) fn admit_pending_preloads(
     let script_preloads = state.take_pending_script_preloads();
     let stylesheet_preloads = state.take_pending_stylesheet_preloads();
     let image_preloads = state.take_pending_image_preloads();
+    // Stylesheets block rendering and script execution. Request them before the
+    // scripts found by the same scan so they get a reusable connection first,
+    // matching Chromium's request priorities.
+    admit_stylesheet_preloads(page_vm, stylesheet_preloads);
     admit_script_preloads(
         page_vm,
         state,
@@ -1074,7 +1078,6 @@ pub(super) fn admit_pending_preloads(
         loader,
         service_worker_context,
     );
-    admit_stylesheet_preloads(page_vm, stylesheet_preloads);
     admit_image_preloads(page_vm, image_preloads);
 }
 

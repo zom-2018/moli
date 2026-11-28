@@ -153,7 +153,9 @@ impl StylesheetFetcher for RendererStylesheetFetcher {
             .cache_disabled()
     }
     fn spawn_stylesheet_task(&self, task: Pin<Box<dyn Future<Output = ()> + Send + 'static>>) {
-        self.loader.spawn_resource_task(task);
+        // Scripts hand their requests to the transport on this thread. A
+        // stylesheet blocks rendering, so it must not queue behind them.
+        self.loader.task_runner().spawn_started(task);
     }
 
     fn fetch_stylesheet_resource(

@@ -1,4 +1,9 @@
-use std::{future::Future, sync::Arc};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Waker},
+};
 
 /// Executor selected by a concrete resource-loading authority.
 ///
@@ -40,6 +45,20 @@ impl RendererResourceTaskRunner {
 
     pub(crate) fn spawn(&self, task: impl Future<Output = ()> + Send + 'static) {
         drop(self.spawn_abortable(task));
+    }
+
+    /// Like [`Self::spawn`], but polls `task` once on the calling thread first.
+    ///
+    /// Work up to the first suspension, such as handing a request to the
+    /// transport, is done when this returns and so keeps the caller's order. A
+    /// spawned task would reach the transport at an arbitrary later point.
+    pub(crate) fn spawn_started(&self, mut task: Pin<Box<dyn Future<Output = ()> + Send>>) {
+        let _runtime = self.handle.enter();
+        let mut context = Context::from_waker(Waker::noop());
+        // The spawned task registers its own waker when it is first polled.
+        if task.as_mut().poll(&mut context).is_pending() {
+            self.spawn(task);
+        }
     }
 
     pub(crate) fn spawn_abortable(
