@@ -279,7 +279,7 @@ fn outgoing_request_headers_skip_manual_cookie_when_store_cookie_exists() {
             ("X-Test".to_owned(), "ok".to_owned()),
             (
                 "Accept-Encoding".to_owned(),
-                crate::content_coding::default_accept_encoding(),
+                crate::content_coding::default_accept_encoding(&request.url),
             ),
         ]
     );
@@ -308,7 +308,7 @@ fn outgoing_request_headers_include_default_config_headers() {
             ("X-Request".to_owned(), "three".to_owned()),
             (
                 "Accept-Encoding".to_owned(),
-                crate::content_coding::default_accept_encoding(),
+                crate::content_coding::default_accept_encoding(&request.url),
             ),
         ]
     );
@@ -330,7 +330,7 @@ fn outgoing_request_headers_skip_default_cookie_when_store_cookie_exists() {
             ("X-Test".to_owned(), "ok".to_owned()),
             (
                 "Accept-Encoding".to_owned(),
-                crate::content_coding::default_accept_encoding(),
+                crate::content_coding::default_accept_encoding(&request.url),
             ),
         ]
     );
@@ -357,7 +357,7 @@ fn outgoing_request_headers_preserve_explicit_cookies_for_curl_policy() {
                 ("Cookie".to_owned(), "manual=1".to_owned()),
                 (
                     "Accept-Encoding".to_owned(),
-                    crate::content_coding::default_accept_encoding()
+                    crate::content_coding::default_accept_encoding(&request.url)
                 ),
             ]
         );
@@ -478,7 +478,7 @@ fn outgoing_request_headers_keep_default_cookie_without_store_cookie() {
             ("X-Test".to_owned(), "ok".to_owned()),
             (
                 "Accept-Encoding".to_owned(),
-                crate::content_coding::default_accept_encoding(),
+                crate::content_coding::default_accept_encoding(&request.url),
             ),
         ]
     );
@@ -529,7 +529,7 @@ fn outgoing_request_headers_preserve_duplicate_default_headers_in_order() {
             ("X-Test".to_owned(), "three".to_owned()),
             (
                 "Accept-Encoding".to_owned(),
-                crate::content_coding::default_accept_encoding(),
+                crate::content_coding::default_accept_encoding(&request.url),
             ),
         ]
     );

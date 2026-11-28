@@ -279,7 +279,7 @@ fn outgoing_request_header_bytes_for_url(
         let value = if header_present(&outgoing, "range") {
             "identity".to_owned()
         } else {
-            crate::content_coding::default_accept_encoding()
+            crate::content_coding::default_accept_encoding(request_url)
         };
         outgoing.push(("Accept-Encoding".to_owned(), value.into_bytes()));
     }
@@ -2025,5 +2025,29 @@ mod tests {
         let headers = outgoing_request_headers_for_url(&config, &request, &request_url, None);
 
         assert_eq!(header_value(&headers, "sec-fetch-storage-access"), None);
+    }
+
+    #[test]
+    fn brotli_and_zstd_are_advertised_only_to_secure_or_local_hosts() {
+        let config = FetchConfig::default();
+        for (request_url, expected) in [
+            ("https://site.test/", "gzip, deflate, br, zstd"),
+            ("http://site.test/", "gzip, deflate"),
+            ("http://localhost:8080/", "gzip, deflate, br, zstd"),
+            ("http://app.localhost./", "gzip, deflate, br, zstd"),
+            ("http://127.0.0.2/", "gzip, deflate, br, zstd"),
+            ("http://[::1]/", "gzip, deflate, br, zstd"),
+        ] {
+            let request_url = url(request_url);
+            let request = Request::get(request_url.as_str()).unwrap();
+
+            let headers = outgoing_request_headers_for_url(&config, &request, &request_url, None);
+
+            assert_eq!(
+                header_value(&headers, "accept-encoding").as_deref(),
+                Some(expected),
+                "{request_url}"
+            );
+        }
     }
 }
