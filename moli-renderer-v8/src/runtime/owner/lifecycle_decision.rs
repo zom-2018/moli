@@ -27,6 +27,8 @@ pub(super) struct PendingLifecycleNavigation {
     navigation_deadline: Instant,
     finish_on_timeout: bool,
     resume_parked_page_turn: bool,
+    /// Consulted again only if a successor Document actually replaces this one.
+    successor_decider: Option<RendererLifecycleDecider>,
 }
 
 impl PendingLifecycleNavigation {
@@ -73,13 +75,18 @@ fn capture_lifecycle_snapshot(
         requested_url,
         final_url: entry.page_vm().vm().document_runtime.document_url().clone(),
         status,
+        top_level_meta_refresh_delay_ms: entry
+            .page_vm()
+            .vm()
+            .document_runtime
+            .pending_top_level_meta_refresh_delay_ms(),
     })
 }
 
 fn invoke_lifecycle_decider(
     decider: RendererLifecycleDecider,
     snapshot: RendererLifecycleSnapshot,
-) -> Result<RendererLifecycleDecision> {
+) -> Result<(RendererLifecycleDecision, Option<RendererLifecycleDecider>)> {
     // A host panic must retire only this pending Page, not unwind the renderer
     // owner lane. AssertUnwindSafe is appropriate because the one-shot decider is
     // consumed regardless of its outcome and no reference escapes this call.
@@ -113,12 +120,28 @@ fn panic_payload_description(payload: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("non-string panic payload")
 }
 
+/// Releases the gate that parked the Page at its lifecycle target and reports
+/// whether the parked Page turn has to be resumed.
+fn release_lifecycle_target_gate(
+    token: RendererPageToken,
+    target_stage: crate::PageVmInitStage,
+) -> Result<bool> {
+    let released = release_lifecycle_gate_on_bound_owner_local_store(token)?;
+    ensure!(
+        released.target_stage == target_stage,
+        "renderer page lifecycle-target gate changed from {target_stage:?} to {:?}",
+        released.target_stage
+    );
+    Ok(released.resume_parked_page_turn)
+}
+
 impl RendererOwnerHandle {
     pub(super) async fn apply_lifecycle_decision(
         &self,
         pending: RendererPendingPageCreation,
         target_stage: crate::PageVmInitStage,
         decider: RendererLifecycleDecider,
+        gated: bool,
     ) -> RenderRuntimeDispatchOutcome {
         let token = pending.token;
         let (snapshot, renderer_output) = {
@@ -139,10 +162,11 @@ impl RendererOwnerHandle {
             self.publish_renderer_output(output);
         }
 
-        let decision = match invoke_lifecycle_decider(decider, snapshot.clone()) {
-            Ok(decision) => decision,
-            Err(error) => return self.retire_failed_page_creation(token, error).await,
-        };
+        let (decision, successor_decider) =
+            match invoke_lifecycle_decider(decider, snapshot.clone()) {
+                Ok(decided) => decided,
+                Err(error) => return self.retire_failed_page_creation(token, error).await,
+            };
 
         match decision {
             RendererLifecycleDecision::Finish => {
@@ -169,23 +193,20 @@ impl RendererOwnerHandle {
                     Ok(deadline) => deadline,
                     Err(error) => return self.retire_failed_page_creation(token, error).await,
                 };
-                let released = match release_lifecycle_gate_on_bound_owner_local_store(token) {
-                    Ok(released) => released,
-                    Err(error) => {
-                        return self.retire_failed_page_creation(token, error).await;
+                // A successor holds no gate, so ask for a scheduler turn
+                // unconditionally to let its declared navigation fire.
+                let resume_parked_page_turn = if gated {
+                    match release_lifecycle_target_gate(token, target_stage) {
+                        Ok(resume_parked_page_turn) => resume_parked_page_turn,
+                        Err(error) => {
+                            return self.retire_failed_page_creation(token, error).await;
+                        }
                     }
+                } else {
+                    true
                 };
-                if released.target_stage != target_stage {
-                    return self
-                        .retire_failed_page_creation(
-                            token,
-                            anyhow!(
-                                "renderer page lifecycle-target gate changed from {target_stage:?} to {:?}",
-                                released.target_stage
-                            ),
-                        )
-                        .await;
-                }
+                // `FollowNextDocument` stays a one-navigation contract.
+                let successor_decider = successor_decider.filter(|_| finish_on_timeout);
                 RenderRuntimeDispatchOutcome::ContinueNextTurn(Box::new(
                     RenderRuntimeTurn::WaitLifecycleNavigation(PendingLifecycleNavigation {
                         pending,
@@ -193,7 +214,8 @@ impl RendererOwnerHandle {
                         navigation_grace_ms,
                         navigation_deadline,
                         finish_on_timeout,
-                        resume_parked_page_turn: released.resume_parked_page_turn,
+                        resume_parked_page_turn,
+                        successor_decider,
                     }),
                 ))
             }
@@ -211,6 +233,7 @@ impl RendererOwnerHandle {
             navigation_deadline,
             finish_on_timeout,
             resume_parked_page_turn,
+            successor_decider,
         } = wait;
         let token = pending.token;
         let mut entry = match take_entry_for_command_on_bound_owner_local_store(token) {
@@ -227,7 +250,8 @@ impl RendererOwnerHandle {
                     target_stage: snapshot.stage,
                     follow_count: 0,
                     completion: LivePagePendingNavigationCompletion::CompletePageCreation {
-                        pending,
+                        pending: pending
+                            .with_successor_lifecycle_decider(snapshot.stage, successor_decider),
                         navigation_reply_policy: NavigationReplyPolicy::FollowBeforeReply,
                     },
                 },
@@ -242,7 +266,8 @@ impl RendererOwnerHandle {
                 snapshot.stage,
                 0,
                 LivePagePendingNavigationCompletion::CompletePageCreation {
-                    pending,
+                    pending: pending
+                        .with_successor_lifecycle_decider(snapshot.stage, successor_decider),
                     navigation_reply_policy: NavigationReplyPolicy::FollowBeforeReply,
                 },
             );
@@ -289,6 +314,7 @@ impl RendererOwnerHandle {
                     navigation_deadline,
                     finish_on_timeout,
                     resume_parked_page_turn: false,
+                    successor_decider,
                 },
             )),
             wake_token: token,

@@ -83,6 +83,11 @@ impl RendererCreateStreamingRawPageRequest {
             crate::document_language::document_default_language_from_headers(&response_headers);
         let document_last_modified =
             crate::document_last_modified::document_last_modified_from_headers(&response_headers);
+        let document_response_refresh =
+            crate::document_runtime::meta_refresh_navigation_from_response_headers(
+                &response_headers,
+                &final_url,
+            );
         let mut env = PageVmEnvConfig {
             window_identity,
             web_storage,
@@ -96,6 +101,7 @@ impl RendererCreateStreamingRawPageRequest {
             document_policy_container,
             document_default_language,
             document_last_modified,
+            document_response_refresh,
             document_settings,
             network_offline,
             blocked_url_patterns,

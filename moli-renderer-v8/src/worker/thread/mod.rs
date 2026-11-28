@@ -595,11 +595,15 @@ pub(super) struct ActiveTimer {
 }
 
 fn worker_has_pending_async(state: &Rc<RefCell<WorkerGlobalState>>) -> bool {
+    !state.borrow().websockets.is_empty() || worker_has_pending_operations(state)
+}
+
+/// Operations that complete on their own, unlike an open WebSocket.
+fn worker_has_pending_operations(state: &Rc<RefCell<WorkerGlobalState>>) -> bool {
     let state = state.borrow();
     !state.networking_tasks.is_empty()
         || !state.pending_fetches.is_empty()
         || !state.pending_xhrs.is_empty()
-        || !state.websockets.is_empty()
         || !state.pending_webcrypto.is_empty()
         || !state.pending_blob_reads.is_empty()
         || state
@@ -1417,6 +1421,8 @@ pub(crate) fn spawn_worker_with_options(options: WorkerSpawnOptions) -> WorkerHa
     let network_cancel = control.network_cancel_handle();
     let termination_requested = Arc::new(AtomicBool::new(false));
     let worker_termination_requested = Arc::clone(&termination_requested);
+    let has_pending_work = control.pending_work_flag();
+    let worker_has_pending_work = Arc::clone(&has_pending_work);
     #[cfg(test)]
     let nested_error_selection_gate = NEXT_NESTED_ERROR_SELECTION_GATE.take();
 
@@ -1465,9 +1471,11 @@ pub(crate) fn spawn_worker_with_options(options: WorkerSpawnOptions) -> WorkerHa
                 worker_isolate_handle,
                 worker_termination_requested,
                 worker_inspector_tasks,
+                worker_has_pending_work,
                 #[cfg(test)]
                 nested_error_selection_gate,
             ));
+            has_pending_work.store(false, Ordering::Release);
         })
         .expect("failed to spawn worker thread");
 
@@ -1599,6 +1607,7 @@ async fn worker_main(
     isolate_handle: Arc<Mutex<Option<v8::IsolateHandle>>>,
     termination_requested: Arc<AtomicBool>,
     inspector_task_runner: WorkerInspectorTaskRunner,
+    pending_work: Arc<AtomicBool>,
     #[cfg(test)] mut nested_error_selection_gate: Option<NestedErrorSelectionGate>,
 ) {
     debug!(url = %script_url, "worker started");
@@ -2068,6 +2077,20 @@ async fn worker_main(
             Timer,
         }
 
+        // Timers are left out, as they are for Window quiescence: a periodic one
+        // would keep a parked worker busy forever.
+        pending_work.store(
+            pending_module_bootstrap.is_some()
+                || has_pending_module_runtime_activity
+                || has_pending_indexed_db_tasks
+                || has_ready_file_reading_tasks
+                || worker_has_pending_operations(&state)
+                || worker_isolate
+                    .worker_isolate_mut()
+                    .has_pending_background_tasks(),
+            Ordering::Release,
+        );
+
         // Wait for either a message, a fetch completion, or a timer.
         let wake = if pending_module_bootstrap.is_none()
             && let Some(message) = pending_bootstrap_messages.pop_front()
@@ -2105,6 +2128,8 @@ async fn worker_main(
                 _ = async {}, if has_ready_file_reading_tasks => WorkerLoopWake::FileReading,
             }
         };
+
+        pending_work.store(true, Ordering::Release);
 
         #[cfg(test)]
         if nested_error_selection_gate.is_some()

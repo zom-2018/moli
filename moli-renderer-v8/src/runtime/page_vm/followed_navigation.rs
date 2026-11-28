@@ -454,6 +454,7 @@ fn page_vm_env_for_navigation_bootstrap(
         .clear();
     env.document_policy_container.referrer_policy = None;
     env.document_last_modified = None;
+    env.document_response_refresh = None;
     env.document_policy_container
         .content_security_reporting_endpoints =
         crate::content_security_policy::ContentSecurityPolicyReportingEndpoints::default();
@@ -1587,6 +1588,7 @@ impl PageVm {
             },
             document_default_language: None,
             document_last_modified: None,
+            document_response_refresh: None,
             document_settings: moli_page_types::DocumentSettings {
                 script_execution_disabled: self.script_execution_disabled(),
                 ..self.document_settings.clone()

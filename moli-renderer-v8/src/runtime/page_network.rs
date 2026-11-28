@@ -4,6 +4,8 @@ use super::*;
 mod devtools;
 
 const NETWORK_IDLE_QUIET_WINDOW: std::time::Duration = std::time::Duration::from_millis(500);
+const TOP_LEVEL_META_REFRESH_POLL_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(120);
 
 fn network_idle_sleep_for(
     ms_to_next: Option<u64>,
@@ -22,6 +24,19 @@ fn network_idle_sleep_for(
         .unwrap_or(remaining)
         .min(quiet_remaining)
         .min(remaining)
+}
+
+/// A declared refresh is not a timer or request the owner can park on, so a
+/// wait that is holding for one has to wake up and look again.
+fn sleep_polling_meta_refresh(
+    sleep_for: std::time::Duration,
+    pending_meta_refresh: bool,
+) -> std::time::Duration {
+    if pending_meta_refresh {
+        sleep_for.min(TOP_LEVEL_META_REFRESH_POLL_INTERVAL)
+    } else {
+        sleep_for
+    }
 }
 
 impl PageVm {
@@ -45,9 +60,11 @@ impl PageVm {
             if self.vm().has_pending_location_navigation() {
                 return Ok(PageVmIdleWaitAdvance::TriggeredNavigation);
             }
+            let pending_meta_refresh = self.vm().has_top_level_meta_refresh_within(remaining);
             if !self.vm_mut().has_event_loop_keep_alive_work()?
                 && !self.vm().has_pending_child_document_lifecycle()
                 && self.page_task_queue.is_empty()
+                && !pending_meta_refresh
             {
                 return Ok(PageVmIdleWaitAdvance::Completed);
             }
@@ -57,6 +74,7 @@ impl PageVm {
                 .map(std::time::Duration::from_millis)
                 .unwrap_or(remaining)
                 .min(remaining);
+            let sleep_for = sleep_polling_meta_refresh(sleep_for, pending_meta_refresh);
             return if sleep_for.is_zero() {
                 Ok(PageVmIdleWaitAdvance::Progressed { state })
             } else {
@@ -74,7 +92,11 @@ impl PageVm {
         // iframe load event or cross-document traversal is still pending. Do
         // not include completed child-frame CDP backlog here; plain fetches do
         // not consume that protocol queue.
-        let pending_idle_work = pending_requests + usize::from(pending_child_frame_lifecycle);
+        // A declared top-level refresh blocks quiet-window completion too.
+        let pending_meta_refresh = self.vm().has_top_level_meta_refresh_within(remaining);
+        let pending_idle_work = pending_requests
+            + usize::from(pending_child_frame_lifecycle)
+            + usize::from(pending_meta_refresh);
         let now = std::time::Instant::now();
         let quiet_elapsed = if pending_idle_work == 0 {
             if *observed_activity_epoch != Some(activity_epoch) {
@@ -94,6 +116,7 @@ impl PageVm {
         };
         let sleep_for =
             network_idle_sleep_for(ms_to_next, pending_idle_work, quiet_elapsed, remaining);
+        let sleep_for = sleep_polling_meta_refresh(sleep_for, pending_meta_refresh);
         if sleep_for.is_zero() {
             Ok(PageVmIdleWaitAdvance::Progressed { state })
         } else {

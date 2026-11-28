@@ -84,6 +84,7 @@ pub(crate) use devtools_mutations::DevToolsDomPrepublishedRemoval;
 #[cfg(feature = "devtools")]
 pub(crate) use devtools_mutations::{DevToolsDomChildListMutationFact, DevToolsDomMutationFact};
 pub(crate) use inspector_issues::PendingInspectorIssue;
+pub(crate) use meta_refresh::meta_refresh_navigation_from_response_headers;
 use parser_blocking::{ParserInsertionWork, PendingParserBlockingWork, PendingParserInsertion};
 pub(crate) use parser_modulepreload::MainDocumentModulepreloadFetchOutcome;
 pub(crate) use script_lifecycle::{
@@ -783,6 +784,8 @@ pub(super) struct DocumentRuntime {
     events: HostEventTargetRegistry,
     mutations: MutationCoordinator,
     meta_refresh_scheduler: crate::meta_refresh_scheduler::MetaRefreshScheduler,
+    /// `Refresh` response header declaration that load has not scheduled yet.
+    response_refresh: Option<MetaRefreshNavigation>,
     custom_element_reaction_depth: usize,
     structural_mutation_depth: usize,
     dom_content_loaded_dispatched: bool,

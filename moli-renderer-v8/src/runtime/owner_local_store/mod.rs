@@ -206,9 +206,19 @@ impl RendererPendingPageCreation {
         self.lifecycle_decider.is_some()
     }
 
+    pub(super) fn with_successor_lifecycle_decider(
+        mut self,
+        target_stage: PageVmInitStage,
+        decider: Option<RendererLifecycleDecider>,
+    ) -> Self {
+        self.lifecycle_decider =
+            decider.map(|decider| PendingLifecycleDecision::for_successor(target_stage, decider));
+        self
+    }
+
     pub(super) fn take_lifecycle_decider(
         &mut self,
-    ) -> Option<(PageVmInitStage, RendererLifecycleDecider)> {
+    ) -> Option<(PageVmInitStage, RendererLifecycleDecider, bool)> {
         self.lifecycle_decider
             .take()
             .map(PendingLifecycleDecision::into_parts)

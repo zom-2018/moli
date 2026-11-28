@@ -897,6 +897,41 @@ impl RendererOwnerHandle {
                     .await
                 }
             }
+            Ok(
+                PageVmRuntimeExpressionAwaitAdvance::Progressed { pending_call }
+                | PageVmRuntimeExpressionAwaitAdvance::Waiting { pending_call, .. },
+            ) if entry.page_vm().vm().has_pending_location_navigation() => {
+                // The page replaced its document while the expression was pending. The
+                // pending Runtime.evaluate belongs to the old document and cannot resolve
+                // in the new one, so cancel it before the navigation is published.
+                entry
+                    .page_vm_mut()
+                    .cancel_pending_runtime_evaluate(pending_call);
+                if navigation_policy.follows_pending_navigation() {
+                    // Reply like a navigation that completes within the evaluation itself.
+                    let reply = RendererPageReply::RuntimeEvaluationResult(
+                        RendererRuntimeEvaluationResult::from_protocol_payload(
+                            serde_json::json!({ "type": "undefined" }),
+                        ),
+                    );
+                    self.continue_live_page_pending_navigation(
+                        token,
+                        entry,
+                        PageVmInitStage::Load,
+                        0,
+                        LivePagePendingNavigationCompletion::ReplyWithSnapshot {
+                            reply: Box::new(reply),
+                            capture_policy,
+                        },
+                    )
+                } else {
+                    self.restore_live_page_entry(token, entry);
+                    Err(anyhow!(
+                        "page navigated while runtime expression awaitPromise was pending"
+                    ))
+                    .into()
+                }
+            }
             Ok(PageVmRuntimeExpressionAwaitAdvance::Progressed { pending_call }) => {
                 self.restore_live_page_entry(token, entry);
                 RenderRuntimeDispatchOutcome::ContinueNextTurn(Box::new(

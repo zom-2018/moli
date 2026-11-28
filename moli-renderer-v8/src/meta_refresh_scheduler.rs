@@ -38,6 +38,11 @@ impl MetaRefreshScheduler {
         self.candidate.is_some()
     }
 
+    /// The declaration that would be scheduled, if one is registered.
+    pub(crate) fn candidate(&self) -> Option<&MetaRefreshNavigation> {
+        self.candidate.as_ref()
+    }
+
     /// Register newly processed declarations, including equal declarations.
     /// Retrying an existing post must use the armed navigation instead.
     pub(crate) fn note_candidates(

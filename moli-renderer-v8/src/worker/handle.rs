@@ -597,6 +597,8 @@ pub(crate) struct WorkerControlHandle {
     isolate_handle: Arc<Mutex<Option<v8::IsolateHandle>>>,
     worker_tx: mpsc::UnboundedSender<WorkerMessage>,
     inspector_tasks: WorkerInspectorTaskRunner,
+    /// Cleared by the worker thread while only outside input can resume it.
+    has_pending_work: Arc<AtomicBool>,
 }
 
 impl WorkerControlHandle {
@@ -609,7 +611,12 @@ impl WorkerControlHandle {
             isolate_handle: Arc::clone(&isolate_handle),
             inspector_tasks: WorkerInspectorTaskRunner::new(wake_tx.clone(), isolate_handle),
             worker_tx: wake_tx,
+            has_pending_work: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    pub(crate) fn pending_work_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.has_pending_work)
     }
 
     pub(crate) fn network_cancel_handle(&self) -> moli_fetch::FetchCancelHandle {
@@ -709,6 +716,12 @@ impl WorkerHandle {
 
     pub(crate) fn start_evaluation(&self) -> bool {
         self.control.start()
+    }
+
+    /// Whether the worker is running script or waiting for its own operations,
+    /// rather than parked until someone sends it something.
+    pub(crate) fn has_pending_work(&self) -> bool {
+        self.control.has_pending_work.load(Ordering::Acquire)
     }
 
     /// Send a message to the worker (`postMessage`).

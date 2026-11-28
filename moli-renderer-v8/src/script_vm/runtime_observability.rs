@@ -1,5 +1,9 @@
 use super::*;
 
+/// Slack after a declared meta refresh delay before a quiet-page wait gives up
+/// on it, so the refresh timer can fire inside the readiness budget.
+const TOP_LEVEL_META_REFRESH_WAIT_SLACK_MS: u64 = 250;
+
 impl ScriptVm {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn snapshot_globals(&mut self) -> Result<Option<BTreeMap<String, JsValueSnapshot>>> {
@@ -840,6 +844,23 @@ impl ScriptVm {
 
     pub(crate) fn has_pending_webcrypto_tasks(&self) -> bool {
         self._context_host.borrow().has_pending_webcrypto_tasks()
+    }
+
+    pub(crate) fn has_busy_dedicated_workers(&self) -> bool {
+        self._context_host.borrow().has_busy_dedicated_workers()
+    }
+
+    /// Whether this Document has declared a top-level meta refresh that can
+    /// start inside `remaining`. Quiet-page waits hold open for it, so the
+    /// navigation is followed instead of the interstitial being returned.
+    pub(crate) fn has_top_level_meta_refresh_within(&self, remaining: std::time::Duration) -> bool {
+        self.document_runtime
+            .pending_top_level_meta_refresh_delay_ms()
+            .is_some_and(|delay_ms| {
+                std::time::Duration::from_millis(
+                    u64::from(delay_ms) + TOP_LEVEL_META_REFRESH_WAIT_SLACK_MS,
+                ) < remaining
+            })
     }
 
     #[cfg(test)]

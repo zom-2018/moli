@@ -11,8 +11,22 @@ use moli_core::runtime::{
 use moli_fetch::Request;
 use std::time::{Duration, Instant};
 
+/// Slack after a declared refresh delay, so its timer can fire before the window closes.
+const META_REFRESH_NAVIGATION_SLACK_MS: u64 = 250;
+
+/// Successor Documents one fetch waits for before it accepts the current one.
+/// Pages that refresh to each other never settle, so the chain needs an end.
+const MAX_AWAITED_SUCCESSORS: u32 = 5;
+
 pub(super) fn uses_redirect_wait(status: u16) -> bool {
     (300..=599).contains(&status)
+}
+
+/// Grace window that lets a declared meta refresh fire, or `None` when it cannot
+/// fire before the readiness budget that remains runs out.
+fn meta_refresh_navigation_grace_ms(delay_ms: u32, remaining: Duration) -> Option<u64> {
+    let grace_ms = u64::from(delay_ms) + META_REFRESH_NAVIGATION_SLACK_MS;
+    (Duration::from_millis(grace_ms) < remaining).then_some(grace_ms)
 }
 
 pub(super) async fn fetch_with_redirect_wait(
@@ -26,12 +40,14 @@ pub(super) async fn fetch_with_redirect_wait(
     let minimum_navigation_deadline = Instant::now()
         .checked_add(minimum_navigation_wait)
         .context("response replacement-navigation wait exceeds the supported range")?;
-    // The first DCL/load is delivered to this synchronous decision normally.
-    // A 3xx/4xx/5xx Document keeps running until the configured minimum time
-    // from fetch start has elapsed, giving client-side responses a chance to
-    // replace it. The initial lifecycle load therefore consumes this window
-    // instead of receiving a fresh grace period afterward. The outer readiness
-    // deadline still caps this wait and any successor lifecycle.
+    // The DCL/load of each Document in the chain is delivered to this
+    // synchronous decision. A 3xx/4xx/5xx Document keeps running until the
+    // configured minimum time from fetch start has elapsed, giving client-side
+    // responses a chance to replace it. The initial lifecycle load therefore
+    // consumes this window instead of receiving a fresh grace period afterward.
+    // The outer readiness deadline still caps this wait and any successor
+    // lifecycle.
+    let mut awaited_successors = 0;
     browser
         .fetch_document_with_lifecycle_decider_and_deadline(
             request,
@@ -39,15 +55,28 @@ pub(super) async fn fetch_with_redirect_wait(
             deadline,
             raw_document_policy,
             move |target| {
-                Ok(if uses_redirect_wait(target.status) {
-                    RendererLifecycleDecision::FollowNextDocumentOrFinish {
-                        navigation_grace_ms: remaining_wait_milliseconds(
-                            minimum_navigation_deadline,
-                            Instant::now(),
-                        ),
-                    }
+                let navigation_grace_ms = if awaited_successors == MAX_AWAITED_SUCCESSORS {
+                    None
+                } else if uses_redirect_wait(target.status) {
+                    Some(remaining_wait_milliseconds(
+                        minimum_navigation_deadline,
+                        Instant::now(),
+                    ))
                 } else {
-                    RendererLifecycleDecision::Finish
+                    // A 2xx Document that schedules its own navigation is not final
+                    // yet. Wait for that navigation when it can start within the budget.
+                    target.top_level_meta_refresh_delay_ms.and_then(|delay_ms| {
+                        meta_refresh_navigation_grace_ms(delay_ms, deadline.remaining())
+                    })
+                };
+                Ok(match navigation_grace_ms {
+                    Some(navigation_grace_ms) => {
+                        awaited_successors += 1;
+                        RendererLifecycleDecision::FollowNextDocumentOrFinish {
+                            navigation_grace_ms,
+                        }
+                    }
+                    None => RendererLifecycleDecision::Finish,
                 })
             },
         )
@@ -64,8 +93,26 @@ fn remaining_wait_milliseconds(deadline: Instant, now: Instant) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{remaining_wait_milliseconds, uses_redirect_wait};
+    use super::{
+        meta_refresh_navigation_grace_ms, remaining_wait_milliseconds, uses_redirect_wait,
+    };
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn meta_refresh_grace_covers_its_delay_only_inside_the_remaining_budget() {
+        assert_eq!(
+            meta_refresh_navigation_grace_ms(3_000, Duration::from_millis(10_000)),
+            Some(3_250)
+        );
+        assert_eq!(
+            meta_refresh_navigation_grace_ms(3_000, Duration::from_millis(3_250)),
+            None
+        );
+        assert_eq!(
+            meta_refresh_navigation_grace_ms(60_000, Duration::from_millis(3_000)),
+            None
+        );
+    }
 
     #[test]
     fn redirect_wait_status_covers_three_hundred_through_five_hundred_ranges() {

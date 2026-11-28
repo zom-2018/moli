@@ -4448,3 +4448,38 @@ async fn owner_scheduler_waits_for_ready_timers_before_idle_callbacks() {
         }
     }
 }
+
+// A caller that did not ask to follow navigation must learn that its awaited
+// evaluation lost its document.
+#[tokio::test(flavor = "multi_thread")]
+async fn awaited_evaluation_that_does_not_follow_navigation_reports_the_replaced_document() {
+    let runtime = JsRuntime::initialize();
+    let loader = ResourceRequestClient::new(&moli_fetch::FetchConfig::default()).unwrap();
+    let mut page = create_test_html_page(
+        &runtime,
+        &loader,
+        url::Url::parse("data:text/html,one").unwrap(),
+        "<!doctype html><main>one</main>",
+    )
+    .await;
+    let outcome = page
+        .run_async_command(RendererPageCommand::EvaluateExpression {
+            expression: "new Promise(resolve => { \
+                         setTimeout(() => { location.href = 'data:text/html,two'; }, 50); \
+                         setTimeout(resolve, 2000); })"
+                .to_owned(),
+            await_promise: true,
+        })
+        .await;
+    let error = match outcome {
+        Ok(_) => panic!("the evaluation outlived its document"),
+        Err(error) => error,
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("page navigated while runtime expression awaitPromise was pending"),
+        "{error:#}"
+    );
+    page.close_async().await.unwrap();
+}

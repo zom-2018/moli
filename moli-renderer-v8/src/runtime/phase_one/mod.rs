@@ -680,6 +680,7 @@ mod tests {
             document_policy_container: Default::default(),
             document_default_language: None,
             document_last_modified: None,
+            document_response_refresh: None,
             document_settings: Default::default(),
             network_offline: false,
             blocked_url_patterns: Vec::new(),

@@ -3,6 +3,9 @@ use std::time::Instant;
 
 use crate::meta_refresh_scheduler::ScheduledMetaRefreshNavigation;
 
+/// Longest declared delay that readiness waits sit through.
+const MAX_AWAITED_META_REFRESH_DELAY_MS: u32 = 10_000;
+
 pub(super) struct MetaRefreshMutationCandidate {
     pub(super) document: DomHandle,
     pub(super) navigation: MetaRefreshNavigation,
@@ -30,10 +33,21 @@ impl DocumentRuntime {
         &mut self,
         owner: FrameDocumentTaskOwner,
     ) -> Option<ScheduledMetaRefreshNavigation> {
-        if !self.meta_refresh_scheduler.has_candidate() {
-            if !self.document_sandbox_policy().allows_scripts {
-                return None;
-            }
+        let scan_elements = !self.meta_refresh_scheduler.has_candidate();
+        if scan_elements && !self.document_sandbox_policy().allows_scripts {
+            return None;
+        }
+        // The header precedes every element, so a `<meta>` that is not slower
+        // replaces it.
+        if let Some(header) = self.response_refresh.take()
+            && self
+                .meta_refresh_scheduler
+                .candidate()
+                .is_none_or(|current| header.delay_ms < current.delay_ms)
+        {
+            self.meta_refresh_scheduler.note_candidates([header]);
+        }
+        if scan_elements {
             let document_base_url = self
                 .dom_host()
                 .document_base_url()
@@ -47,6 +61,32 @@ impl DocumentRuntime {
             self.meta_refresh_scheduler.note_candidates(candidates);
         }
         self.meta_refresh_scheduler.finish_load(owner)
+    }
+
+    pub(crate) fn set_document_response_refresh(
+        &mut self,
+        navigation: Option<MetaRefreshNavigation>,
+    ) {
+        self.response_refresh = navigation;
+    }
+
+    /// Delay of a declared, not yet navigated top-level meta refresh that
+    /// readiness waits treat as an upcoming replacement of this Document.
+    /// Completion of the Document does not cancel it.
+    ///
+    /// A reload of the same URL never reaches a different document, and a page
+    /// that moves on only after a long delay is content in its own right, so
+    /// neither is reported.
+    pub(crate) fn pending_top_level_meta_refresh_delay_ms(&self) -> Option<u32> {
+        let candidate = self.meta_refresh_scheduler.candidate()?;
+        let without_fragment = |url: &Url| {
+            let mut url = url.clone();
+            url.set_fragment(None);
+            url
+        };
+        (candidate.delay_ms <= MAX_AWAITED_META_REFRESH_DELAY_MS
+            && without_fragment(&candidate.url) != without_fragment(self.document_url()))
+        .then_some(candidate.delay_ms)
     }
 
     pub(crate) fn take_top_level_meta_refresh_navigation(
@@ -234,6 +274,19 @@ fn meta_refresh_navigation_for_element(
         document_url,
         document_base_url,
     )
+}
+
+/// The declaration carried by a navigation response's `Refresh` header, which
+/// takes the same syntax as `<meta http-equiv="refresh">` content.
+pub(crate) fn meta_refresh_navigation_from_response_headers(
+    headers: &[(String, Vec<u8>)],
+    document_url: &Url,
+) -> Option<MetaRefreshNavigation> {
+    let (_, value) = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("refresh"))?;
+    let content: String = value.iter().copied().map(char::from).collect();
+    meta_refresh_navigation_from_content(&content, document_url, document_url)
 }
 
 fn meta_refresh_navigation_from_content(
@@ -488,6 +541,45 @@ mod tests {
             navigation.url.as_str(),
             "https://example.test/dir/redirected.html"
         );
+    }
+
+    #[test]
+    fn earliest_of_refresh_header_and_meta_refresh_navigates() {
+        // Header delay, `<meta>` delay and the winning target.
+        let cases = [
+            (5, 1, "meta.html"),
+            (1, 1, "meta.html"),
+            (1, 5, "header.html"),
+        ];
+        for (header_delay, meta_delay, winner) in cases {
+            let document = crate::parser::HtmlParser::SCRIPTING_ENABLED.parse(
+                base_url(),
+                format!(
+                    r#"<!doctype html><head><meta http-equiv="refresh" content="{meta_delay};meta.html"></head>"#
+                ),
+            );
+            let mut runtime = DocumentRuntime::from_document(document);
+            runtime.set_document_response_refresh(meta_refresh_navigation_from_response_headers(
+                &[(
+                    "Refresh".to_owned(),
+                    format!("{header_delay};header.html").into_bytes(),
+                )],
+                &base_url(),
+            ));
+
+            let navigation = runtime
+                .finish_top_level_meta_refresh_load(
+                    super::runtime_core::test_stylesheet_document_owner(),
+                )
+                .expect("declared refresh navigation")
+                .navigation;
+
+            assert_eq!(
+                navigation.url,
+                base_url().join(winner).unwrap(),
+                "header {header_delay}s, meta {meta_delay}s"
+            );
+        }
     }
 
     #[test]

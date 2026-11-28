@@ -32,17 +32,19 @@ impl Browser {
         F: FnOnce(RendererLifecycleSnapshot) -> Result<RendererLifecycleDecision> + Send + 'static,
     {
         let deadline = FetchDeadline::new(timeout)?;
-        self.fetch_document_with_lifecycle_decider_and_deadline(
+        self.fetch_decided_document(
             request,
             wait_until,
             deadline,
             RawDocumentFetchPolicy::Materialize,
-            decider,
+            RendererLifecycleDecider::new(decider),
         )
         .await
     }
 
-    /// Applies a lifecycle decision using a caller-owned absolute deadline.
+    /// Applies lifecycle decisions using a caller-owned absolute deadline.
+    /// `decider` is consulted again about each successor reached after
+    /// `FollowNextDocumentOrFinish`, so it must bound that chain.
     /// The same deadline can then gate response, selector, and script waits;
     /// `raw_document_policy` decides whether a non-Page response is read or
     /// rejected from its headers.
@@ -55,8 +57,26 @@ impl Browser {
         decider: F,
     ) -> Result<FetchedDocument>
     where
-        F: FnOnce(RendererLifecycleSnapshot) -> Result<RendererLifecycleDecision> + Send + 'static,
+        F: FnMut(RendererLifecycleSnapshot) -> Result<RendererLifecycleDecision> + Send + 'static,
     {
+        self.fetch_decided_document(
+            request,
+            wait_until,
+            deadline,
+            raw_document_policy,
+            RendererLifecycleDecider::per_document(decider),
+        )
+        .await
+    }
+
+    async fn fetch_decided_document(
+        &self,
+        request: Request,
+        wait_until: RenderedDomWaitUntil,
+        deadline: FetchDeadline,
+        raw_document_policy: RawDocumentFetchPolicy,
+        decider: RendererLifecycleDecider,
+    ) -> Result<FetchedDocument> {
         anyhow::ensure!(
             matches!(
                 wait_until,
@@ -66,7 +86,6 @@ impl Browser {
             ),
             "a lifecycle decider requires DCL, load, or done"
         );
-        let decider = RendererLifecycleDecider::new(decider);
         self.fetch_document_to_base_stage(
             request,
             wait_until,

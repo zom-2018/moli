@@ -35,6 +35,15 @@ impl PageScriptHost {
             })
     }
 
+    /// A dedicated Worker that is still loading or has work of its own, and so
+    /// may yet message this Window without being asked again.
+    pub(crate) fn has_busy_dedicated_workers(&self) -> bool {
+        self.workers.values().any(|worker| match &worker.execution {
+            WorkerExecutionState::Loading { terminated, .. } => !terminated,
+            WorkerExecutionState::Running { handle } => handle.has_pending_work(),
+        })
+    }
+
     pub(crate) fn document_has_browsing_context(&self, document: DomHandle) -> bool {
         // A detached iframe compatibility window can be a document's defaultView
         // without registering a browsing context. Check the native association.

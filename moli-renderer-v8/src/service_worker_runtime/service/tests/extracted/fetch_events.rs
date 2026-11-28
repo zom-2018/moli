@@ -65,6 +65,11 @@ fn controlled_fetch_inserts_accept_before_queuing_and_preserves_author_values() 
             (Destination::Iframe, Resource::Fetch, navigation_accept),
             (Destination::Empty, Resource::Fetch, "*/*"),
             (Destination::Script, Resource::Script, "*/*"),
+            (
+                Destination::Style,
+                Resource::Stylesheet,
+                "text/css,*/*;q=0.1",
+            ),
             (Destination::Worker, Resource::Script, "*/*"),
             (Destination::SharedWorker, Resource::Script, "*/*"),
             (

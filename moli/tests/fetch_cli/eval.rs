@@ -154,6 +154,27 @@ fn eval_dumps_destination_after_interaction_navigation() -> Result<()> {
     Ok(())
 }
 
+// A page can navigate while an awaited --eval is still pending (here from a
+// timer that fires mid-await). The pending Runtime.evaluate belongs to the
+// replaced document, so the command must follow the navigation to its
+// destination instead of failing with "no longer pending".
+#[test]
+fn eval_follows_navigation_that_fires_while_eval_awaits() -> Result<()> {
+    let output = run_eval(
+        "data:text/html,<main>one</main><script>setTimeout(()=>{location.href='data:text/html,<main>two</main>'},300)</script>",
+        "new Promise(resolve => setTimeout(() => resolve('evaled'), 2000))",
+        &["--dump", "html"],
+    )?;
+
+    let stdout = clean_output(&output.stdout);
+    let stderr = clean_output(&output.stderr);
+    assert!(output.status.success(), "stdout={stdout}\nstderr={stderr}");
+    assert!(stdout.contains("<main>two</main>"), "stdout={stdout}");
+    assert!(!stdout.contains("<main>one</main>"), "stdout={stdout}");
+    assert!(!stderr.contains("no longer pending"), "stderr={stderr}");
+    Ok(())
+}
+
 #[test]
 fn eval_follows_load_handler_navigation_chains_like_direct_fetch() -> Result<()> {
     let runtime = super::fixture_runtime()?;

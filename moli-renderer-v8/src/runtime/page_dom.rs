@@ -659,6 +659,13 @@ impl PageVm {
             .has_post_domcontentloaded_runtime_work_for_wait()
             || self.vm().has_pending_webcrypto_tasks()
             || self.vm().has_pending_opfs_tasks();
+        // A busy dedicated Worker can compute and then message the page without
+        // touching the DOM or the network. A parked one cannot change the page
+        // by itself.
+        let pending_dedicated_workers = self.vm().has_busy_dedicated_workers();
+        // A declared refresh that fires inside the budget replaces this Document,
+        // so its quiet DOM is not the final state.
+        let pending_meta_refresh = self.vm().has_top_level_meta_refresh_within(remaining);
         state.saw_post_domcontentloaded_runtime_work |= pending_runtime_work;
         let has_long_pending_timeout = self
             .vm()
@@ -673,7 +680,11 @@ impl PageVm {
 
         let now = std::time::Instant::now();
         let mut stable_remaining = DOM_STABLE_POLL_INTERVAL;
-        if pending_subresource_requests == 0 && !pending_runtime_work {
+        if pending_subresource_requests == 0
+            && !pending_runtime_work
+            && !pending_dedicated_workers
+            && !pending_meta_refresh
+        {
             if state.last_snapshot.as_deref() != Some(snapshot.as_str()) {
                 state.saw_long_pending_timeout_for_observation = has_long_pending_timeout;
             } else {

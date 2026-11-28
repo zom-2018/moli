@@ -347,9 +347,9 @@ impl RendererOwnerHandle {
         &self,
         mut pending: RendererPendingPageCreation,
     ) -> RenderRuntimeDispatchOutcome {
-        if let Some((target_stage, decider)) = pending.take_lifecycle_decider() {
+        if let Some((target_stage, decider, gated)) = pending.take_lifecycle_decider() {
             return self
-                .apply_lifecycle_decision(pending, target_stage, decider)
+                .apply_lifecycle_decision(pending, target_stage, decider, gated)
                 .await;
         }
 
@@ -879,6 +879,11 @@ impl RendererOwnerHandle {
             crate::document_language::document_default_language_from_headers(&response_headers);
         let document_last_modified =
             crate::document_last_modified::document_last_modified_from_headers(&response_headers);
+        let document_response_refresh =
+            crate::document_runtime::meta_refresh_navigation_from_response_headers(
+                &response_headers,
+                &final_url,
+            );
         let owner = self.clone();
         let phase_one_result = self
             .run_owner_lane_local_task(async move {
@@ -918,6 +923,7 @@ impl RendererOwnerHandle {
                     document_policy_container,
                     document_default_language,
                     document_last_modified,
+                    document_response_refresh,
                     document_settings,
                     network_offline,
                     blocked_url_patterns,

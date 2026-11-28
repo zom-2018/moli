@@ -1124,6 +1124,7 @@ pub(crate) struct PageVmEnvConfig {
     pub(crate) document_policy_container: crate::document_runtime::DocumentPolicyContainer,
     pub(crate) document_default_language: Option<String>,
     pub(crate) document_last_modified: Option<f64>,
+    pub(crate) document_response_refresh: Option<crate::document_runtime::MetaRefreshNavigation>,
     pub(crate) document_settings: moli_page_types::DocumentSettings,
     pub(crate) network_offline: bool,
     pub(crate) blocked_url_patterns: Vec<String>,
@@ -1167,6 +1168,10 @@ impl PageVmEnvConfig {
             crate::document_language::document_default_language_from_headers(headers);
         self.document_last_modified =
             crate::document_last_modified::document_last_modified_from_headers(headers);
+        self.document_response_refresh =
+            crate::document_runtime::meta_refresh_navigation_from_response_headers(
+                headers, final_url,
+            );
     }
 
     pub(crate) fn apply_main_document_commit_referrer(&mut self) {
@@ -4560,6 +4565,9 @@ impl PageVm {
             self.vm_mut()
                 .document_runtime
                 .set_document_source_last_modified(env.document_last_modified);
+            self.vm_mut()
+                .document_runtime
+                .set_document_response_refresh(env.document_response_refresh.clone());
         }
         self.vm_mut()
             .set_stored_document_start_scripts(&env.document_start_scripts);
