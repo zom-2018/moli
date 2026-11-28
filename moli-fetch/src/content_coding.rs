@@ -1,8 +1,9 @@
+/// Listed in Chromium's order.
 fn supported_content_codings() -> impl Iterator<Item = &'static str> {
     let version = curl::Version::get();
     [
-        ("deflate", version.feature_libz()),
         ("gzip", version.feature_libz()),
+        ("deflate", version.feature_libz()),
         ("br", version.feature_brotli()),
         ("zstd", version.feature_zstd()),
     ]

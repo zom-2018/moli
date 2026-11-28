@@ -216,3 +216,34 @@ async fn range_redirects_keep_identity_and_response_decompression() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn zstd_is_negotiated_and_decoded_in_every_transport() -> Result<()> {
+    // Chromium's coding list, and a Zstandard frame holding "abc".
+    let zstd = [40, 181, 47, 253, 32, 3, 25, 0, 0, 97, 98, 99];
+    let compressed = [
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: zstd\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            zstd.len()
+        )
+        .as_bytes(),
+        &zstd,
+    ]
+    .concat();
+    for mode in ["buffered", "html", "raw"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/zstd", listener.local_addr()?);
+        let server = tokio::spawn(serve_responses(listener, vec![compressed.clone()]));
+        let client = FetchClient::new(&FetchConfig::default(), new_shared_browser_cookie_store());
+        let (_, body) = fetch_in_mode(&client, Request::get(&url)?, mode).await?;
+        assert_eq!(body, b"abc", "{mode}");
+        let requests = server.await??;
+        assert_eq!(
+            accept_encoding_values(&requests[0]),
+            ["gzip, deflate, br, zstd"],
+            "{mode}"
+        );
+        assert!(client.shutdown().is_clean());
+    }
+    Ok(())
+}
