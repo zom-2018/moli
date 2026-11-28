@@ -911,6 +911,9 @@ impl Request {
                 Some(BrowserRequestMetadata::EventSource) => crate::DefaultAcceptKind::EventSource,
                 Some(BrowserRequestMetadata::TextTrack) => crate::DefaultAcceptKind::TextTrack,
                 Some(BrowserRequestMetadata::TextModule) => crate::DefaultAcceptKind::TextModule,
+                Some(BrowserRequestMetadata::Style | BrowserRequestMetadata::StyleModule) => {
+                    crate::DefaultAcceptKind::Style
+                }
                 Some(_) => crate::DefaultAcceptKind::Other,
                 None => return,
             }
