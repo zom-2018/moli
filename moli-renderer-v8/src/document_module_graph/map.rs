@@ -225,6 +225,10 @@ impl DocumentModuleMapCore {
         Option<(ModuleCompiledRecordId, Option<ModuleIdentityHash>)>,
     ) {
         let entry_id = self.entry_id_or_insert(request_key.clone(), ModuleMapEntryState::Fetched);
+        if self.holds_module_record(entry_id) {
+            self.enqueue_terminal_notification_if_needed(entry_id);
+            return (entry_id, None);
+        }
         let cleared = self.clear_compiled_record(entry_id);
         self.entry_mut(entry_id).set_fetched_source(
             request_key,
@@ -249,6 +253,10 @@ impl DocumentModuleMapCore {
         Option<(ModuleCompiledRecordId, Option<ModuleIdentityHash>)>,
     ) {
         let entry_id = self.entry_id_or_insert(key.clone(), ModuleMapEntryState::Failed);
+        if self.holds_module_record(entry_id) {
+            self.enqueue_terminal_notification_if_needed(entry_id);
+            return (entry_id, None);
+        }
         let cleared = self.clear_compiled_record(entry_id);
         self.entry_mut(entry_id).set_failed(key, error);
         self.enqueue_terminal_notification_if_needed(entry_id);
@@ -330,6 +338,16 @@ impl DocumentModuleMapCore {
         self.entry_mut(entry_id).clear_compiled_record()
     }
 
+    /// A module map entry keeps the first module script it gets (HTML
+    /// "fetch a single module script" sets `moduleMap[url]` once). A script
+    /// element inserted by page script fetches its own response and may
+    /// compile the entry while a modulepreload for the same URL is still in
+    /// flight; the preload result arrives later and must not reset the
+    /// compiled module, or that script evaluates nothing yet fires `load`.
+    fn holds_module_record(&self, entry_id: ModuleEntryId) -> bool {
+        self.entry(entry_id).usable_compiled_record_id().is_some()
+    }
+
     fn enqueue_terminal_notification_if_needed(&mut self, entry_id: ModuleEntryId) {
         let successful = self.entry(entry_id).state() != ModuleMapEntryState::Failed;
         let (key, clients) = {
@@ -367,5 +385,106 @@ impl DocumentModuleMapCore {
         self.entries.push(ModuleMapEntry::new(key.clone(), state));
         self.entries_by_key.insert(key, entry_id);
         entry_id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document_module_graph::ModuleLoadStage;
+    use url::Url;
+
+    fn record() -> ModuleCompiledRecordId {
+        ModuleCompiledRecordId::from_index(7)
+    }
+
+    fn bundle_key() -> ModuleMapKey {
+        ModuleMapKey::java_script(
+            Url::parse("https://cdn.example.test/bundle.js").expect("module URL"),
+        )
+    }
+
+    fn bundle_source() -> ModuleSource {
+        ModuleSource::text("SML.dm(`bundle`, [], () => ({}));")
+    }
+
+    fn deliver_bundle_response(
+        map: &mut DocumentModuleMapCore,
+    ) -> (
+        ModuleEntryId,
+        Option<(ModuleCompiledRecordId, Option<ModuleIdentityHash>)>,
+    ) {
+        map.insert_fetched_source_for_request(
+            bundle_key(),
+            bundle_key(),
+            bundle_source(),
+            ModuleFetchMetadata::default(),
+        )
+    }
+
+    fn assert_keeps_compiled_bundle(
+        map: &DocumentModuleMapCore,
+        entry: ModuleEntryId,
+        state: ModuleMapEntryState,
+    ) {
+        assert_eq!(map.entry(entry).state(), state);
+        assert_eq!(map.entry(entry).usable_compiled_record_id(), Some(record()));
+    }
+
+    /// A modulepreload for the bundle is in flight when a script element
+    /// inserted by page script receives its own response for the same URL and
+    /// compiles the shared module map entry.
+    fn bundle_compiled_while_modulepreload_in_flight() -> (DocumentModuleMapCore, ModuleEntryId) {
+        let mut map = DocumentModuleMapCore::default();
+        let key = bundle_key();
+        assert!(matches!(
+            map.start_or_join_fetch(key.clone()),
+            ModuleMapFetchDisposition::StartedFetch(_)
+        ));
+        let (entry, _) = deliver_bundle_response(&mut map);
+        map.insert_compiled_record_with_metadata(
+            key.clone(),
+            key,
+            record(),
+            ModuleIdentityHash::from_raw(11),
+            ModuleFetchMetadata::default(),
+        );
+        (map, entry)
+    }
+
+    #[test]
+    fn late_modulepreload_response_keeps_the_compiled_module() {
+        let (mut map, entry) = bundle_compiled_while_modulepreload_in_flight();
+
+        let (late_entry, cleared) = deliver_bundle_response(&mut map);
+
+        assert_eq!(late_entry, entry);
+        assert_eq!(cleared, None);
+        assert_keeps_compiled_bundle(&map, entry, ModuleMapEntryState::Compiled);
+    }
+
+    #[test]
+    fn late_modulepreload_failure_keeps_the_compiled_module() {
+        let (mut map, entry) = bundle_compiled_while_modulepreload_in_flight();
+
+        let (_, cleared) = map.mark_failed(
+            bundle_key(),
+            ModuleLoadError::new(ModuleLoadStage::Fetch, "modulepreload network error"),
+        );
+
+        assert_eq!(cleared, None);
+        assert_keeps_compiled_bundle(&map, entry, ModuleMapEntryState::Compiled);
+    }
+
+    #[test]
+    fn late_modulepreload_response_keeps_an_evaluated_module() {
+        let (mut map, entry) = bundle_compiled_while_modulepreload_in_flight();
+        map.mark_instantiated(entry);
+        map.mark_evaluating(entry);
+        map.mark_evaluated(entry);
+
+        deliver_bundle_response(&mut map);
+
+        assert_keeps_compiled_bundle(&map, entry, ModuleMapEntryState::Evaluated);
     }
 }
