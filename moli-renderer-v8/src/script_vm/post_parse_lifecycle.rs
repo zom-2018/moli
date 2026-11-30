@@ -139,6 +139,12 @@ impl ScriptVm {
             }
             payload => payload,
         };
+        let root_module_map_entry_exists = match &payload {
+            crate::host::RuntimeScriptAdmissionPayload::Script(script) => {
+                self.dynamic_module_script_root_is_in_module_map(script)
+            }
+            crate::host::RuntimeScriptAdmissionPayload::Failed(_) => false,
+        };
         let admission = RuntimeScriptAdmission::from_boxed_payload(Box::new(payload), binding);
         let document_character_set = self.document_runtime.document_character_set().to_owned();
         let service_worker_context = {
@@ -164,8 +170,29 @@ impl ScriptVm {
                 admission,
                 Some(&document_character_set),
                 Some(&service_worker_context),
+                root_module_map_entry_exists,
             );
         self.handle_runtime_script_work_at_explicit_boundary(true);
+    }
+
+    /// HTML "fetch a single module script" looks up moduleMap[url] before it
+    /// fetches (Chromium: ModuleMap::FetchSingleModuleScript). When a
+    /// modulepreload or an earlier graph already holds this root, fetched or
+    /// still in flight, the script's graph takes that entry instead of a
+    /// second request. Other external scripts keep their own,
+    /// service-worker-aware source load.
+    fn dynamic_module_script_root_is_in_module_map(&self, script: &PreparedScript) -> bool {
+        if script.kind != crate::types::ScriptKind::Module
+            || script.source_kind != crate::types::ScriptSourceKind::External
+            || script.url.scheme() == "data"
+        {
+            return false;
+        }
+        crate::module_runtime::ModuleMapKey::from_url_and_attributes(
+            &script.url,
+            &crate::module_runtime::ModuleAttributesKey::empty(),
+        )
+        .is_ok_and(|key| self.document_runtime.native_module_entry_id(&key).is_some())
     }
 
     pub(super) fn handle_runtime_script_work_at_explicit_boundary(

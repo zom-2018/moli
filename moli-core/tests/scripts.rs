@@ -5299,6 +5299,59 @@ async fn module_source_phase_dynamic_script_reuses_modulepreload_resource() -> R
     Ok(())
 }
 
+// HTML "fetch a single module script": a script-inserted module script looks
+// up moduleMap[url] first, so it reuses a modulepreload's entry instead of
+// downloading the module again (Chromium: ModuleMap::FetchSingleModuleScript).
+async fn assert_dynamic_module_script_reuses_modulepreload_entry(
+    mode: &str,
+    delay_ms: u64,
+) -> Result<()> {
+    let server = FixtureServer::spawn().await?;
+    let browser = Browser::new(AppConfig::default())?;
+    let token = format!("module-script-map-reuse-{mode}");
+
+    let mut page = browser
+        .fetch(&server.url(&format!(
+            "/compat/module-script-map-reuse?token={token}&mode={mode}&delay={delay_ms}"
+        )))
+        .await?;
+    browser
+        .wait_for_script_truthy(
+            &mut page,
+            "Boolean(globalThis.moduleMapReuseState)",
+            Duration::from_secs(5),
+        )
+        .await?;
+
+    assert_eq!(
+        diagnostic_global(&page, "moduleMapReuseState"),
+        Some(&JsValueSnapshot::String("load".to_owned()))
+    );
+    assert_eq!(
+        diagnostic_global(&page, "moduleMapReuseRuns"),
+        Some(&JsValueSnapshot::Number(1.0)),
+        "the shared module record must run once"
+    );
+    assert_eq!(
+        support::module_script_map_reuse_request_count(&token),
+        1,
+        "the module script must take the preloaded module map entry"
+    );
+
+    server.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dynamic_module_script_reuses_finished_modulepreload_entry() -> Result<()> {
+    assert_dynamic_module_script_reuses_modulepreload_entry("after-load", 0).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dynamic_module_script_joins_inflight_modulepreload_fetch() -> Result<()> {
+    assert_dynamic_module_script_reuses_modulepreload_entry("in-flight", 400).await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn module_external_wasm_script_executes_start_function() -> Result<()> {
     let server = FixtureServer::spawn().await?;

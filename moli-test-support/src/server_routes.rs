@@ -2034,6 +2034,14 @@ pub(super) fn build_router() -> Router {
             get(parser_image_fetch_policy_page),
         )
         .route(
+            "/compat/module-script-map-reuse",
+            get(module_script_map_reuse_page),
+        )
+        .route(
+            "/assets/module-script-map-reuse.mjs",
+            get(asset_module_script_map_reuse_module),
+        )
+        .route(
             "/compat/detached-eager-images-delay-load",
             get(detached_eager_images_delay_load_page),
         )

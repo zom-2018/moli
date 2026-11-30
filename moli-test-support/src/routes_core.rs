@@ -9,6 +9,7 @@ static CONCURRENT_SHARED_STATE_REQUESTS_IN_FLIGHT: AtomicUsize = AtomicUsize::ne
 static PARSER_IMAGE_FETCH_POLICY_TOKEN_COUNTER: AtomicUsize = AtomicUsize::new(0);
 static PARSER_IMAGE_FETCH_POLICY_ASSET_REQUESTS: OnceLock<Mutex<HashMap<(String, String), usize>>> =
     OnceLock::new();
+static MODULE_SCRIPT_MAP_REUSE_REQUESTS: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
 static PARSE_TIME_ASYNC_CHUNKED_TAIL_GATES: OnceLock<
     Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
 > = OnceLock::new();
@@ -73,6 +74,18 @@ pub(super) fn parser_image_fetch_policy_asset_request_count(token: &str, source:
     parser_image_fetch_policy_asset_requests()
         .lock()
         .get(&(token.to_owned(), source.to_owned()))
+        .copied()
+        .unwrap_or(0)
+}
+
+fn module_script_map_reuse_requests() -> &'static Mutex<HashMap<String, usize>> {
+    MODULE_SCRIPT_MAP_REUSE_REQUESTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn module_script_map_reuse_request_count(token: &str) -> usize {
+    module_script_map_reuse_requests()
+        .lock()
+        .get(token)
         .copied()
         .unwrap_or(0)
 }
@@ -4233,6 +4246,50 @@ pub(super) async fn parser_image_fetch_policy_page(
 ) -> Html<String> {
     let token = params.get("token").map(String::as_str).unwrap_or("default");
     Html(PARSER_IMAGE_FETCH_POLICY_HTML.replace("{token}", token))
+}
+
+/// A `<link rel=modulepreload>` and then a script-inserted
+/// `<script type=module>` with the same URL. `mode=after-load` adds the script
+/// from the link's load event; `mode=in-flight` adds it while the preload
+/// response is still delayed by `delay` ms.
+pub(super) async fn module_script_map_reuse_page(
+    Query(params): Query<HashMap<String, String>>,
+) -> Html<String> {
+    let token = params.get("token").map(String::as_str).unwrap_or("default");
+    let delay = params
+        .get("delay")
+        .and_then(|delay| delay.parse::<u64>().ok())
+        .unwrap_or(0);
+    let after_load = params.get("mode").map(String::as_str) != Some("in-flight");
+    Html(
+        MODULE_SCRIPT_MAP_REUSE_HTML
+            .replace("{token}", token)
+            .replace("{delay}", &delay.to_string())
+            .replace("{after_load}", if after_load { "true" } else { "false" }),
+    )
+}
+
+pub(super) async fn asset_module_script_map_reuse_module(
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    let token = params.get("token").map(String::as_str).unwrap_or("default");
+    *module_script_map_reuse_requests()
+        .lock()
+        .entry(token.to_owned())
+        .or_default() += 1;
+    if let Some(delay) = params
+        .get("delay")
+        .and_then(|delay| delay.parse::<u64>().ok())
+    {
+        sleep(Duration::from_millis(delay)).await;
+    }
+    let mut response = javascript_response("globalThis.moduleMapReuseRuns += 1;");
+    // No HTTP cache reuse: a second network fetch must reach this counter.
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store"),
+    );
+    response
 }
 
 pub(super) async fn detached_eager_images_delay_load_page() -> Html<&'static str> {

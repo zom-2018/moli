@@ -469,6 +469,7 @@ impl DynamicScriptOwner {
         admission: RuntimeScriptAdmission,
         document_character_set: Option<&str>,
         service_worker_context: Option<&DynamicScriptServiceWorkerContext>,
+        root_module_map_entry_exists: bool,
     ) {
         let (payload, binding) = admission.into_parts();
         let id = self.reserve_script_id();
@@ -485,6 +486,7 @@ impl DynamicScriptOwner {
                     document_character_set,
                     service_worker_context,
                     Some(binding),
+                    root_module_map_entry_exists,
                 );
             }
             RuntimeScriptAdmissionPayload::Failed(failed) => {
@@ -1480,8 +1482,18 @@ impl DynamicScriptOwner {
         document_character_set: Option<&str>,
         service_worker_context: Option<&DynamicScriptServiceWorkerContext>,
         load_delay_binding: Option<MainDocumentScriptLoadDelayLease>,
+        root_module_map_entry_exists: bool,
     ) {
         let ready_state = match script.source_kind {
+            // The module map already holds this module script's root, so the
+            // graph fetch joins or takes that entry: no own source load.
+            ScriptSourceKind::External if root_module_map_entry_exists => {
+                debug_assert_eq!(script.kind, ScriptKind::Module);
+                DynamicScriptReadyState::Ready {
+                    order: self.next_ready_order(),
+                    source_network_result: None,
+                }
+            }
             ScriptSourceKind::External => {
                 let tx = self.owner_event_sender();
                 let loader = loader.clone();
@@ -3226,6 +3238,7 @@ mod tests {
             None,
             None,
             None,
+            false,
         );
 
         let event = runtime

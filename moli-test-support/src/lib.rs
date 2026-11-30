@@ -1246,6 +1246,8 @@ const PARSER_IMAGE_FETCH_POLICY_HTML: &str = concat!(
     "<main>parser image policy</main>",
     "</body></html>"
 );
+const MODULE_SCRIPT_MAP_REUSE_HTML: &str =
+    include_str!("../../moli-core/tests/fixtures/runtime/module_script_map_reuse.html");
 const DETACHED_EAGER_IMAGES_DELAY_LOAD_HTML: &str =
     include_str!("../../moli-core/tests/fixtures/runtime/detached_eager_images_delay_load.html");
 const LAZY_GEOMETRY_OFFSET_CHAIN_HTML: &str =
@@ -1749,6 +1751,10 @@ pub fn next_parser_image_fetch_policy_token() -> String {
 
 pub fn parser_image_fetch_policy_asset_request_count(token: &str, source: &str) -> usize {
     routes_core::parser_image_fetch_policy_asset_request_count(token, source)
+}
+
+pub fn module_script_map_reuse_request_count(token: &str) -> usize {
+    routes_core::module_script_map_reuse_request_count(token)
 }
 
 pub fn scrapling_dynamic_fetcher_smoke_script() -> PathBuf {

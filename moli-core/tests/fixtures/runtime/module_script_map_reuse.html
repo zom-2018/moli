@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+  <head>
+    <script>
+      window.moduleMapReuseRuns = 0;
+      window.moduleMapReuseState = "";
+      const src = "/assets/module-script-map-reuse.mjs?token={token}&delay={delay}";
+      const insertScript = () => {
+        const script = document.createElement("script");
+        script.type = "module";
+        script.src = src;
+        script.onload = () => {
+          window.moduleMapReuseState = "load";
+        };
+        script.onerror = () => {
+          window.moduleMapReuseState = "error";
+        };
+        document.head.appendChild(script);
+      };
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.href = src;
+      link.onerror = () => {
+        window.moduleMapReuseState = "preload-error";
+      };
+      if ({after_load}) {
+        link.onload = insertScript;
+      } else {
+        setTimeout(insertScript, 50);
+      }
+      document.head.appendChild(link);
+    </script>
+  </head>
+  <body>
+    <main>module script map reuse</main>
+  </body>
+</html>

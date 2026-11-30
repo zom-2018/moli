@@ -3460,6 +3460,7 @@ async fn reentrant_runtime_admission_survives_page_task_claim_in_stable_authorit
                         .expect("enqueue callback should admit the second script once"),
                     None,
                     None,
+                    false,
                 );
             emitted.push(work);
         })
